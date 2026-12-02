@@ -77,6 +77,12 @@ async function ensureSchema(pool: Pool): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_logs_created_at ON activity_logs (created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_category ON activity_logs (category);
+
+    CREATE TABLE IF NOT EXISTS system_config (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   `);
 }
 
