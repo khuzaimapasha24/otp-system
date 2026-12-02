@@ -102,13 +102,13 @@ curl "https://your-app.vercel.app/api/v1/status" \
 curl -X POST "https://your-app.vercel.app/api/v1/otp/send" \
   -H "Content-Type: application/json" \
   -H "x-api-key: YOUR_API_KEY" \
-  -d '{"phone": "923001234567", "purpose": "login"}'
+  -d '{"phone": "YOUR_PHONE_NUMBER", "purpose": "login"}'
 
 # Verify OTP
 curl -X POST "https://your-app.vercel.app/api/v1/otp/verify" \
   -H "Content-Type: application/json" \
   -H "x-api-key: YOUR_API_KEY" \
-  -d '{"phone": "923001234567", "purpose": "login", "otp": "482910"}'
+  -d '{"phone": "YOUR_PHONE_NUMBER", "purpose": "login", "otp": "USER_ENTERED_OTP"}'
 ```
 
 See [sdk/README.md](sdk/README.md) for full response codes and SDK documentation.

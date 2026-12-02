@@ -10,8 +10,8 @@
  *     apiKey: process.env.WHATSAPP_OTP_API_KEY,
  *   });
  *
- *   await otp.send('03001234567', { purpose: 'login' });
- *   const res = await otp.verify('03001234567', '482910', { purpose: 'login' });
+ *   await otp.send('YOUR_PHONE_NUMBER', { purpose: 'login' });
+ *   const res = await otp.verify('YOUR_PHONE_NUMBER', 'USER_ENTERED_OTP', { purpose: 'login' });
  *   if (res.verified) { ... }
  */
 

@@ -174,8 +174,14 @@ export default function DashboardPage() {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [projLoading, setProjLoading] = useState(false);
   const [projError, setProjError] = useState<string | null>(null);
-  const [newlyCreatedKey, setNewlyCreatedKey] = useState<{ name: string; rawKey: string } | null>(null);
+  const [newlyCreatedKey, setNewlyCreatedKey] = useState<{ id: string; name: string; rawKey: string } | null>(null);
+  const [sessionKeys, setSessionKeys] = useState<Record<string, string>>({});
+  const [createKeyModalOpen, setCreateKeyModalOpen] = useState(false);
+  const [quickstartProject, setQuickstartProject] = useState<ProjectKey | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
 
   // Logs state
   const [logs, setLogs] = useState<OtpLog[]>([]);
@@ -235,6 +241,7 @@ export default function DashboardPage() {
 
   const fetchProjects = useCallback(async () => {
     if (!authenticated) return;
+    setProjectsLoading(true);
     try {
       const res = await fetch('/api/projects', { cache: 'no-store' });
       const data = await res.json();
@@ -243,6 +250,8 @@ export default function DashboardPage() {
       }
     } catch {
       // ignore
+    } finally {
+      setProjectsLoading(false);
     }
   }, [authenticated]);
 
@@ -438,7 +447,8 @@ export default function DashboardPage() {
       if (!res.ok) {
         setProjError(data.error || 'Could not create API key.');
       } else {
-        setNewlyCreatedKey({ name: data.project.name, rawKey: data.rawKey });
+        setNewlyCreatedKey({ id: data.project.id, name: data.project.name, rawKey: data.rawKey });
+        setSessionKeys((prev) => ({ ...prev, [data.project.id]: data.rawKey }));
         setProjName('');
         setProjBrand('');
         setProjOrigins('');
@@ -454,18 +464,51 @@ export default function DashboardPage() {
   }
 
   async function handleToggleProject(p: ProjectKey) {
-    await fetch(`/api/projects/${p.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ active: !p.active }),
-    });
-    fetchProjects();
+    if (togglingId || deletingId) return;
+    setTogglingId(p.id);
+    try {
+      await fetch(`/api/projects/${p.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: !p.active }),
+      });
+      await fetchProjects();
+    } finally {
+      setTogglingId(null);
+    }
+  }
+
+  function openCreateKeyModal() {
+    setProjError(null);
+    setNewlyCreatedKey(null);
+    setShowAdvanced(false);
+    setCreateKeyModalOpen(true);
+  }
+
+  function closeCreateKeyModal() {
+    setCreateKeyModalOpen(false);
+    setProjError(null);
+    setNewlyCreatedKey(null);
   }
 
   async function handleDeleteProject(id: string) {
-    setConfirmDeleteId(null);
-    await fetch(`/api/projects/${id}`, { method: 'DELETE' });
-    fetchProjects();
+    if (deletingId) return;
+    setDeletingId(id);
+    try {
+      const res = await fetch(`/api/projects/${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        setSessionKeys((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        setProjects((prev) => prev.filter((item) => item.id !== id));
+      }
+      await fetchProjects();
+    } finally {
+      setDeletingId(null);
+      setConfirmDeleteId(null);
+    }
   }
 
   function copyText(key: string, text: string) {
@@ -665,7 +708,7 @@ const sendRes = await fetch("${origin}/api/v1/otp/send", {
     "x-api-key": process.env.WHATSAPP_OTP_API_KEY, // "${sampleKey}"
   },
   body: JSON.stringify({
-    phone: "923001234567",
+    phone: "YOUR_PHONE_NUMBER", // e.g., country code + number
     purpose: "login",
   }),
 });
@@ -679,9 +722,9 @@ const verifyRes = await fetch("${origin}/api/v1/otp/verify", {
     "x-api-key": process.env.WHATSAPP_OTP_API_KEY,
   },
   body: JSON.stringify({
-    phone: "923001234567",
+    phone: "YOUR_PHONE_NUMBER",
     purpose: "login",
-    otp: "482910",
+    otp: "USER_ENTERED_OTP",
   }),
 });
 const result = await verifyRes.json();
@@ -697,10 +740,10 @@ require_once 'sdk/whatsapp_otp.php';
 $otp = new WhatsAppOtpClient('${origin}', '${sampleKey}');
 
 // Send OTP
-$sent = $otp->send('923001234567', 'login');
+$sent = $otp->send('YOUR_PHONE_NUMBER', 'login');
 
 // Verify OTP
-$check = $otp->verify('923001234567', '482910', 'login');
+$check = $otp->verify('YOUR_PHONE_NUMBER', 'USER_ENTERED_OTP', 'login');
 if (!empty($check['verified'])) {
     // Verification succeeded
 }`,
@@ -715,10 +758,10 @@ otp = WhatsAppOtpClient(
 )
 
 # Send OTP
-sent = otp.send("923001234567", purpose="login")
+sent = otp.send("YOUR_PHONE_NUMBER", purpose="login")
 
 # Verify OTP
-result = otp.verify("923001234567", "482910", purpose="login")
+result = otp.verify("YOUR_PHONE_NUMBER", "USER_ENTERED_OTP", purpose="login")
 if result.get("verified"):
     print("Verification succeeded")`,
     },
@@ -732,8 +775,8 @@ final otp = WhatsAppOtpClient(
   apiKey: '${sampleKey}',
 );
 
-final sent = await otp.send('923001234567', purpose: 'login');
-final check = await otp.verify('923001234567', '482910', purpose: 'login');
+final sent = await otp.send('YOUR_PHONE_NUMBER', purpose: 'login');
+final check = await otp.verify('YOUR_PHONE_NUMBER', 'USER_ENTERED_OTP', purpose: 'login');
 
 if (check['verified'] == true) {
   // Verification succeeded
@@ -749,13 +792,13 @@ curl "${origin}/api/v1/status" \\
 curl -X POST "${origin}/api/v1/otp/send" \\
   -H "Content-Type: application/json" \\
   -H "x-api-key: ${sampleKey}" \\
-  -d '{"phone": "923001234567", "purpose": "login"}'
+  -d '{"phone": "YOUR_PHONE_NUMBER", "purpose": "login"}'
 
 # Verify OTP
 curl -X POST "${origin}/api/v1/otp/verify" \\
   -H "Content-Type: application/json" \\
   -H "x-api-key: ${sampleKey}" \\
-  -d '{"phone": "923001234567", "purpose": "login", "otp": "482910"}'`,
+  -d '{"phone": "YOUR_PHONE_NUMBER", "purpose": "login", "otp": "USER_ENTERED_OTP"}'`,
     },
   };
 
@@ -1071,7 +1114,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                       type="text"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
-                      placeholder="e.g., 923001234567 or 03001234567"
+                      placeholder="Enter phone number (with country code)"
                       required
                       className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
                     />
@@ -1153,7 +1196,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                         type="text"
                         value={verifyPhone}
                         onChange={(e) => setVerifyPhone(e.target.value)}
-                        placeholder="923001234567"
+                        placeholder="Enter phone number"
                         required
                         className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
                       />
@@ -1232,241 +1275,543 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
           </div>
         )}
 
-        {/* TAB 2: API KEYS */}
+        {/* TAB 2: API KEYS (Google AI Studio Style) */}
         {activeTab === 'keys' && (
-          <div className="grid gap-6 lg:grid-cols-12">
-            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-5">
-              <h2 className="text-base font-semibold text-slate-900">Create API Key</h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Connect any external website or mobile application.
-              </p>
+          <div className="space-y-6">
+            {/* Page Header */}
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-2xl font-bold tracking-tight text-slate-900">API Keys</h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Create and manage API keys to authenticate your applications with WhatsApp OTP.
+                </p>
+              </div>
 
-              <form onSubmit={handleCreateProject} className="mt-5 space-y-4">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                    Project Name *
-                  </label>
-                  <input
-                    type="text"
-                    value={projName}
-                    onChange={(e) => setProjName(e.target.value)}
-                    placeholder="e.g., Online Store"
-                    required
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
-                  />
-                </div>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={fetchProjects}
+                  disabled={projectsLoading}
+                  title="Refresh keys"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <RefreshIcon className={`h-3.5 w-3.5 ${projectsLoading ? 'animate-spin text-emerald-600' : ''}`} />
+                  {projectsLoading ? 'Refreshing...' : 'Refresh'}
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateKeyModal}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
+                >
+                  <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 5v14" />
+                    <path d="M5 12h14" />
+                  </svg>
+                  Create API key
+                </button>
+              </div>
+            </div>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                    WhatsApp Sender Name
-                  </label>
-                  <input
-                    type="text"
-                    value={projBrand}
-                    onChange={(e) => setProjBrand(e.target.value)}
-                    placeholder="Shown at top of OTP message"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
-                  />
-                </div>
-
-                {/* Collapsible Advanced Settings */}
-                <div>
+            {/* Full-Width Keys Table Card */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              {projects.length === 0 ? (
+                <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
+                  <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/70">
+                    <KeyIcon className="h-6 w-6" />
+                  </div>
+                  <h3 className="text-base font-semibold text-slate-900">No API keys yet</h3>
+                  <p className="mt-1 max-w-sm text-sm text-slate-500">
+                    Create your first API key to start sending and verifying WhatsApp OTPs from any website or mobile app.
+                  </p>
                   <button
                     type="button"
-                    onClick={() => setShowAdvanced((v) => !v)}
-                    className="text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+                    onClick={openCreateKeyModal}
+                    className="mt-5 inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
                   >
-                    {showAdvanced ? '− Hide advanced settings' : '+ Advanced settings (digits, expiry, template)'}
+                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 5v14" />
+                      <path d="M5 12h14" />
+                    </svg>
+                    Create API key
                   </button>
-
-                  {showAdvanced && (
-                    <div className="mt-3 space-y-3.5 rounded-xl border border-slate-200 bg-slate-50 p-4">
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="mb-1 block text-xs font-medium text-slate-700">
-                            Code Length
-                          </label>
-                          <select
-                            value={projOtpLen}
-                            onChange={(e) => setProjOtpLen(Number(e.target.value))}
-                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
-                          >
-                            <option value={6}>6 digits</option>
-                            <option value={4}>4 digits</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-xs font-medium text-slate-700">
-                            Expiry (mins)
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            max={30}
-                            value={projExpiry}
-                            onChange={(e) => setProjExpiry(Number(e.target.value))}
-                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-700">
-                          Allowed Origins (Optional)
-                        </label>
-                        <input
-                          type="text"
-                          value={projOrigins}
-                          onChange={(e) => setProjOrigins(e.target.value)}
-                          placeholder="https://example.com, http://localhost:3001"
-                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-700">
-                          Custom Message Template (Optional)
-                        </label>
-                        <textarea
-                          rows={3}
-                          value={projTemplate}
-                          onChange={(e) => setProjTemplate(e.target.value)}
-                          placeholder="*{{APP}}*: Your code is *{{OTP}}*. Valid for {{EXPIRY}} mins."
-                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
-                        />
-                        <p className="mt-1 text-[11px] text-slate-500">
-                          Variables: <code>{'{{OTP}}'}</code>, <code>{'{{APP}}'}</code>, <code>{'{{EXPIRY}}'}</code>
-                        </p>
-                      </div>
-                    </div>
-                  )}
                 </div>
-
-                {projError && (
-                  <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
-                    {projError}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={projLoading}
-                  className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  {projLoading ? 'Generating...' : 'Generate API Key'}
-                </button>
-              </form>
-            </section>
-
-            <section className="space-y-4 lg:col-span-7">
-              {newlyCreatedKey && (
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 shadow-sm">
-                  <p className="text-sm font-semibold text-emerald-900">
-                    API Key created for {newlyCreatedKey.name}
-                  </p>
-                  <p className="mt-0.5 text-xs text-emerald-700">
-                    Copy and save this key now. For security, it will not be displayed again.
-                  </p>
-                  <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-white p-2.5">
-                    <code className="flex-1 break-all font-mono text-xs text-slate-800">
-                      {newlyCreatedKey.rawKey}
-                    </code>
-                    <button
-                      onClick={() => copyText('newkey', newlyCreatedKey.rawKey)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                    >
-                      <CopyIcon />
-                      {copied === 'newkey' ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
+                        <th className="px-5 py-3.5">Key</th>
+                        <th className="px-5 py-3.5">Project</th>
+                        <th className="px-5 py-3.5">Configuration</th>
+                        <th className="px-5 py-3.5">Created</th>
+                        <th className="px-5 py-3.5">Status &amp; Usage</th>
+                        <th className="px-5 py-3.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {projects.map((p) => {
+                        const rawSessionKey = sessionKeys[p.id];
+                        const isDeleting = deletingId === p.id;
+                        const isToggling = togglingId === p.id;
+                        return (
+                          <tr
+                            key={p.id}
+                            className={`transition ${isDeleting ? 'bg-rose-50/40 opacity-60' : 'hover:bg-slate-50/70'}`}
+                          >
+                            <td className="whitespace-nowrap px-5 py-4">
+                              <div className="flex items-center gap-2">
+                                <code className="rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-xs text-slate-700">
+                                  {p.keyPrefix}
+                                </code>
+                                {rawSessionKey && (
+                                  <button
+                                    type="button"
+                                    onClick={() => copyText(`row-${p.id}`, rawSessionKey)}
+                                    title="Copy full API key"
+                                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:border-emerald-300 hover:text-emerald-700"
+                                  >
+                                    <CopyIcon className="h-3 w-3" />
+                                    {copied === `row-${p.id}` ? 'Copied' : 'Copy'}
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-5 py-4">
+                              <p className="font-semibold text-slate-900">{p.name}</p>
+                              <p className="text-xs text-slate-500">Sender: {p.brandName}</p>
+                            </td>
+                            <td className="whitespace-nowrap px-5 py-4">
+                              <div className="flex items-center gap-1.5 text-xs text-slate-600">
+                                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium">
+                                  {p.otpLength} digits
+                                </span>
+                                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium">
+                                  {p.expiryMinutes}m expiry
+                                </span>
+                              </div>
+                            </td>
+                            <td className="whitespace-nowrap px-5 py-4 text-xs text-slate-500">
+                              {new Date(p.createdAt).toLocaleDateString('en-US', {
+                                month: 'short',
+                                day: 'numeric',
+                                year: 'numeric',
+                              })}
+                            </td>
+                            <td className="whitespace-nowrap px-5 py-4">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                    p.active
+                                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80'
+                                      : 'bg-slate-100 text-slate-500 ring-1 ring-slate-200'
+                                  }`}
+                                >
+                                  <span
+                                    className={`h-1.5 w-1.5 rounded-full ${
+                                      p.active ? 'bg-emerald-500' : 'bg-slate-400'
+                                    }`}
+                                  />
+                                  {p.active ? 'Active' : 'Paused'}
+                                </span>
+                                <span className="text-xs font-medium text-slate-500">
+                                  {p.usageCount} sent
+                                </span>
+                              </div>
+                            </td>
+                            <td className="whitespace-nowrap px-5 py-4 text-right">
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setQuickstartProject(p)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
+                                >
+                                  <CodeIcon className="h-3.5 w-3.5 text-slate-500" />
+                                  Quickstart
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleProject(p)}
+                                  disabled={isToggling || isDeleting}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                  {isToggling && (
+                                    <span className="h-3 w-3 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
+                                  )}
+                                  {isToggling ? 'Updating...' : p.active ? 'Pause' : 'Resume'}
+                                </button>
+                                {isDeleting ? (
+                                  <button
+                                    type="button"
+                                    disabled
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white opacity-80"
+                                  >
+                                    <span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                                    Deleting...
+                                  </button>
+                                ) : confirmDeleteId === p.id ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(null)}
+                                      className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteProject(p.id)}
+                                      className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+                                    >
+                                      Confirm
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={isToggling}
+                                    onClick={() => setConfirmDeleteId(p.id)}
+                                    className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-60"
+                                  >
+                                    Delete
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               )}
+            </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <div className="mb-4 flex items-center justify-between">
-                  <div>
-                    <h2 className="text-base font-semibold text-slate-900">
-                      Connected Projects ({projects.length})
-                    </h2>
-                    <p className="text-xs text-slate-500">Manage access keys for your applications</p>
-                  </div>
-                  <button
-                    onClick={fetchProjects}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-                  >
-                    <RefreshIcon className="h-3.5 w-3.5" />
-                    Refresh
-                  </button>
-                </div>
+            {/* Subtle Security Footer Note */}
+            <div className="flex items-start gap-3 rounded-xl border border-slate-200/80 bg-white px-4 py-3 text-xs text-slate-600">
+              <KeyIcon className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+              <p>
+                Keep your API keys secure. Store them in server-side environment variables and never expose them in browser code or public Git repositories.
+              </p>
+            </div>
 
-                {projects.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-6 py-10 text-center">
-                    <p className="text-sm font-medium text-slate-700">No project keys yet</p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      Generate your first API key on the left to integrate WhatsApp OTP into any app.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="divide-y divide-slate-100">
-                    {projects.map((p) => (
-                      <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 py-4 first:pt-0 last:pb-0">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-semibold text-slate-900">{p.name}</span>
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                p.active
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-slate-100 text-slate-500'
-                              }`}
-                            >
-                              {p.active ? 'Active' : 'Paused'}
-                            </span>
+            {/* CREATE API KEY MODAL (Google AI Studio 2-Step Experience) */}
+            {createKeyModalOpen && (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) closeCreateKeyModal();
+                }}
+              >
+                <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+                  {!newlyCreatedKey ? (
+                    <>
+                      <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                            <KeyIcon className="h-4 w-4" />
                           </div>
-                          <p className="mt-1 font-mono text-xs text-slate-500">{p.keyPrefix}</p>
-                          <p className="mt-1 text-xs text-slate-500">
-                            Sender: <strong className="font-medium text-slate-700">{p.brandName}</strong> · {p.otpLength}-digit · {p.expiryMinutes}m expiry · <strong className="font-medium text-emerald-700">{p.usageCount}</strong> sent
-                          </p>
+                          <div>
+                            <h3 className="text-base font-semibold text-slate-900">Create API key</h3>
+                            <p className="text-xs text-slate-500">
+                              Generate a key for an external project
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={closeCreateKeyModal}
+                          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                        >
+                          <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M18 6 6 18" />
+                            <path d="m6 6 12 12" />
+                          </svg>
+                        </button>
+                      </div>
+
+                      <form onSubmit={handleCreateProject} className="space-y-4 p-6">
+                        <div>
+                          <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                            Name your key *
+                          </label>
+                          <input
+                            type="text"
+                            value={projName}
+                            onChange={(e) => setProjName(e.target.value)}
+                            placeholder="e.g., Online Store"
+                            required
+                            autoFocus
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                          />
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div>
+                          <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                            WhatsApp Sender Name
+                          </label>
+                          <input
+                            type="text"
+                            value={projBrand}
+                            onChange={(e) => setProjBrand(e.target.value)}
+                            placeholder="Shown at the top of WhatsApp OTP messages"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                          />
+                        </div>
+
+                        <div>
                           <button
-                            onClick={() => handleToggleProject(p)}
-                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                            type="button"
+                            onClick={() => setShowAdvanced((v) => !v)}
+                            className="text-xs font-semibold text-emerald-700 hover:text-emerald-800"
                           >
-                            {p.active ? 'Pause' : 'Resume'}
+                            {showAdvanced
+                              ? '− Hide advanced options'
+                              : '+ Advanced options (code length, expiry, template)'}
                           </button>
 
-                          {confirmDeleteId === p.id ? (
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                onClick={() => handleDeleteProject(p.id)}
-                                className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
-                              >
-                                Delete
-                              </button>
+                          {showAdvanced && (
+                            <div className="mt-3 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                              <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                                    Code Length
+                                  </label>
+                                  <select
+                                    value={projOtpLen}
+                                    onChange={(e) => setProjOtpLen(Number(e.target.value))}
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                                  >
+                                    <option value={6}>6 digits</option>
+                                    <option value={4}>4 digits</option>
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                                    Expiry (minutes)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={30}
+                                    value={projExpiry}
+                                    onChange={(e) => setProjExpiry(Number(e.target.value))}
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <label className="mb-1 block text-xs font-medium text-slate-700">
+                                  Allowed Origins (Optional)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={projOrigins}
+                                  onChange={(e) => setProjOrigins(e.target.value)}
+                                  placeholder="https://example.com, http://localhost:3001"
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                                />
+                              </div>
+
+                              <div>
+                                <label className="mb-1 block text-xs font-medium text-slate-700">
+                                  Custom Message Template (Optional)
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  value={projTemplate}
+                                  onChange={(e) => setProjTemplate(e.target.value)}
+                                  placeholder="*{{APP}}*: Your code is *{{OTP}}*. Valid for {{EXPIRY}} mins."
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                                />
+                                <p className="mt-1 text-[11px] text-slate-500">
+                                  Variables: <code>{'{{OTP}}'}</code>, <code>{'{{APP}}'}</code>,{' '}
+                                  <code>{'{{EXPIRY}}'}</code>
+                                </p>
+                              </div>
                             </div>
-                          ) : (
-                            <button
-                              onClick={() => setConfirmDeleteId(p.id)}
-                              className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
-                            >
-                              Revoke
-                            </button>
                           )}
                         </div>
+
+                        {projError && (
+                          <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                            {projError}
+                          </p>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
+                          <button
+                            type="button"
+                            onClick={closeCreateKeyModal}
+                            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={projLoading}
+                            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-60"
+                          >
+                            {projLoading && (
+                              <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                            )}
+                            {projLoading ? 'Creating...' : 'Create key'}
+                          </button>
+                        </div>
+                      </form>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200">
+                            <CheckCircleIcon className="h-4 w-4" />
+                          </div>
+                          <div>
+                            <h3 className="text-base font-semibold text-slate-900">API key created</h3>
+                            <p className="text-xs text-slate-500">Project: {newlyCreatedKey.name}</p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={closeCreateKeyModal}
+                          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                        >
+                          <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M18 6 6 18" />
+                            <path d="m6 6 12 12" />
+                          </svg>
+                        </button>
                       </div>
-                    ))}
-                  </div>
-                )}
+
+                      <div className="space-y-4 p-6">
+                        <div>
+                          <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                            Your new API key
+                          </label>
+                          <div className="flex items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 p-1.5 pl-3 focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-600/15">
+                            <input
+                              type="text"
+                              readOnly
+                              value={newlyCreatedKey.rawKey}
+                              onFocus={(e) => e.target.select()}
+                              className="w-full min-w-0 bg-transparent font-mono text-xs font-medium text-slate-900 outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => copyText('modal-newkey', newlyCreatedKey.rawKey)}
+                              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                            >
+                              <CopyIcon />
+                              {copied === 'modal-newkey' ? 'Copied' : 'Copy'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800">
+                          Save this key now — for security, the full key will not be shown again once you close this dialog.
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCreateKeyModalOpen(false);
+                              setActiveTab('integrate');
+                            }}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 transition hover:text-emerald-800"
+                          >
+                            <CodeIcon className="h-3.5 w-3.5" />
+                            View integration code →
+                          </button>
+                          <button
+                            type="button"
+                            onClick={closeCreateKeyModal}
+                            className="rounded-xl bg-slate-900 px-5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
+                          >
+                            Done
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
-            </section>
+            )}
+
+            {/* QUICKSTART MODAL FOR EXISTING KEYS */}
+            {quickstartProject && (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) setQuickstartProject(null);
+                }}
+              >
+                <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+                  <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+                    <div>
+                      <h3 className="text-base font-semibold text-slate-900">
+                        Quickstart — {quickstartProject.name}
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Send and verify WhatsApp OTPs using this project&apos;s API key
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setQuickstartProject(null)}
+                      className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                    >
+                      <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M18 6 6 18" />
+                        <path d="m6 6 12 12" />
+                      </svg>
+                    </button>
+                  </div>
+
+                  {(() => {
+                    const keyVal = sessionKeys[quickstartProject.id] || 'YOUR_API_KEY';
+                    const snippet = `curl -X POST "${origin}/api/v1/otp/send" \\
+  -H "Content-Type: application/json" \\
+  -H "x-api-key: ${keyVal}" \\
+  -d '{"phone": "YOUR_PHONE_NUMBER", "purpose": "login"}'
+
+# Then verify the code:
+curl -X POST "${origin}/api/v1/otp/verify" \\
+  -H "Content-Type: application/json" \\
+  -H "x-api-key: ${keyVal}" \\
+  -d '{"phone": "YOUR_PHONE_NUMBER", "purpose": "login", "otp": "USER_ENTERED_OTP"}'`;
+                    return (
+                      <div className="space-y-4 p-6">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-slate-700">cURL Example</span>
+                          <button
+                            type="button"
+                            onClick={() => copyText('qs-curl', snippet)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <CopyIcon />
+                            {copied === 'qs-curl' ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
+                        <pre className="overflow-x-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
+                          {snippet}
+                        </pre>
+                        <div className="flex justify-end border-t border-slate-100 pt-3">
+                          <button
+                            type="button"
+                            onClick={() => setQuickstartProject(null)}
+                            className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

@@ -9,8 +9,8 @@ Usage:
         base_url="https://your-otp-system.vercel.app",
         api_key="otp_live_...",
     )
-    sent = otp.send("03001234567", purpose="login")
-    check = otp.verify("03001234567", "482910", purpose="login")
+    sent = otp.send("YOUR_PHONE_NUMBER", purpose="login")
+    check = otp.verify("YOUR_PHONE_NUMBER", "USER_ENTERED_OTP", purpose="login")
     if check.get("verified"):
         print("Verified!")
 """

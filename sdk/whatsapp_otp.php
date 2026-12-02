@@ -6,8 +6,8 @@
  * Usage:
  *   require_once 'whatsapp_otp.php';
  *   $otp = new WhatsAppOtpClient('https://your-otp-system.vercel.app', 'otp_live_...');
- *   $sent = $otp->send('03001234567', 'login');
- *   $check = $otp->verify('03001234567', '482910', 'login');
+ *   $sent = $otp->send('YOUR_PHONE_NUMBER', 'login');
+ *   $check = $otp->verify('YOUR_PHONE_NUMBER', 'USER_ENTERED_OTP', 'login');
  *   if (!empty($check['verified'])) { ... }
  */
 
