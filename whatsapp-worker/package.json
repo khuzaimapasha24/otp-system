@@ -1,0 +1,23 @@
+{
+  "name": "whatsapp-otp-worker",
+  "version": "1.0.0",
+  "description": "Lightweight 24/7 WhatsApp QR worker powered by Baileys with MongoDB auth persistence",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.0.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mongodb": "^6.13.0",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4"
+  }
+}

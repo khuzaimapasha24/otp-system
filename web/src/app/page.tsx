@@ -1,0 +1,1448 @@
+'use client';
+
+import { FormEvent, useCallback, useEffect, useState } from 'react';
+
+interface WaStatus {
+  status: 'INITIALIZING' | 'WAITING_QR' | 'CONNECTED' | 'DISCONNECTED' | 'WORKER_OFFLINE';
+  connected: boolean;
+  qrDataUrl: string | null;
+  user: { id: string; phone: string; name: string } | null;
+  storageMode?: string;
+  lastError?: string | null;
+  queueLength?: number;
+}
+
+interface ProjectKey {
+  id: string;
+  name: string;
+  brandName: string;
+  keyPrefix: string;
+  active: boolean;
+  otpLength: number;
+  expiryMinutes: number;
+  messageTemplate: string;
+  allowedOrigins: string[];
+  usageCount: number;
+  lastUsedAt: string | null;
+  createdAt: string;
+}
+
+interface OtpLog {
+  id: string;
+  projectName: string;
+  phoneMasked: string;
+  purpose: string;
+  action: 'SEND' | 'VERIFY';
+  status: 'SUCCESS' | 'FAILED';
+  code: string;
+  detail?: string;
+  createdAt: string;
+}
+
+type ActiveTab = 'overview' | 'keys' | 'integrate' | 'logs';
+type ConsoleMode = 'send' | 'verify';
+type SdkLang = 'node' | 'php' | 'python' | 'flutter' | 'curl';
+
+function ShieldIcon({ className = 'h-5 w-5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <path d="m9 12 2 2 4-4" />
+    </svg>
+  );
+}
+
+function KeyIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="7.5" cy="15.5" r="5.5" />
+      <path d="m21 2-9.6 9.6" />
+      <path d="m15.5 7.5 3 3L22 7l-3-3" />
+    </svg>
+  );
+}
+
+function CodeIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="16 18 22 12 16 6" />
+      <polyline points="8 6 2 12 8 18" />
+    </svg>
+  );
+}
+
+function ActivityIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+    </svg>
+  );
+}
+
+function QrIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect width="5" height="5" x="3" y="3" rx="1" />
+      <rect width="5" height="5" x="16" y="3" rx="1" />
+      <rect width="5" height="5" x="3" y="16" rx="1" />
+      <path d="M21 16h-3a2 2 0 0 0-2 2v3" />
+      <path d="M21 21v.01" />
+      <path d="M12 7v3a2 2 0 0 1-2 2H7" />
+      <path d="M3 12h.01" />
+      <path d="M12 3h.01" />
+      <path d="M12 16v.01" />
+      <path d="M16 12h1" />
+      <path d="M21 12v.01" />
+      <path d="M12 21v-1" />
+    </svg>
+  );
+}
+
+function CheckCircleIcon({ className = 'h-5 w-5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="10" />
+      <path d="m9 12 2 2 4-4" />
+    </svg>
+  );
+}
+
+function RefreshIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+      <path d="M16 16h5v5" />
+    </svg>
+  );
+}
+
+function CopyIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+      <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+    </svg>
+  );
+}
+
+export default function DashboardPage() {
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [defaultAppName, setDefaultAppName] = useState('Verification');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [consoleMode, setConsoleMode] = useState<ConsoleMode>('send');
+
+  // Sign-in state
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginLoading, setLoginLoading] = useState(false);
+
+  // WhatsApp connection state
+  const [wa, setWa] = useState<WaStatus | null>(null);
+  const [waActionLoading, setWaActionLoading] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+
+  // Send OTP state
+  const [phone, setPhone] = useState('');
+  const [appName, setAppName] = useState('');
+  const [purpose, setPurpose] = useState('login');
+  const [sendLoading, setSendLoading] = useState(false);
+  const [sendNotice, setSendNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [cooldown, setCooldown] = useState(0);
+
+  // Verify OTP state
+  const [verifyPhone, setVerifyPhone] = useState('');
+  const [verifyPurpose, setVerifyPurpose] = useState('login');
+  const [otpInput, setOtpInput] = useState('');
+  const [verifyLoading, setVerifyLoading] = useState(false);
+  const [verifyNotice, setVerifyNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // API Keys state
+  const [projects, setProjects] = useState<ProjectKey[]>([]);
+  const [projName, setProjName] = useState('');
+  const [projBrand, setProjBrand] = useState('');
+  const [projOtpLen, setProjOtpLen] = useState(6);
+  const [projExpiry, setProjExpiry] = useState(5);
+  const [projOrigins, setProjOrigins] = useState('');
+  const [projTemplate, setProjTemplate] = useState('');
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [projLoading, setProjLoading] = useState(false);
+  const [projError, setProjError] = useState<string | null>(null);
+  const [newlyCreatedKey, setNewlyCreatedKey] = useState<{ name: string; rawKey: string } | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Logs state
+  const [logs, setLogs] = useState<OtpLog[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+
+  // Integration Hub state
+  const [sdkLang, setSdkLang] = useState<SdkLang>('node');
+  const [copied, setCopied] = useState<string | null>(null);
+  const [origin, setOrigin] = useState('https://your-app.vercel.app');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      setOrigin(window.location.origin);
+    }
+  }, []);
+
+  const loadSession = useCallback(async () => {
+    try {
+      const r = await fetch('/api/auth/me', { cache: 'no-store' });
+      const data = await r.json();
+      setAuthenticated(Boolean(data.authenticated));
+      if (data.authenticated) {
+        if (data.appName) setDefaultAppName(data.appName);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setAuthChecked(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSession();
+  }, [loadSession]);
+
+  const fetchWaStatus = useCallback(async () => {
+    if (!authenticated) return;
+    try {
+      const res = await fetch('/api/wa/status', { cache: 'no-store' });
+      if (res.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      const data = (await res.json()) as WaStatus;
+      setWa(data);
+    } catch {
+      setWa({
+        status: 'WORKER_OFFLINE',
+        connected: false,
+        qrDataUrl: null,
+        user: null,
+        lastError: 'Unable to retrieve WhatsApp status.',
+      });
+    }
+  }, [authenticated]);
+
+  const fetchProjects = useCallback(async () => {
+    if (!authenticated) return;
+    try {
+      const res = await fetch('/api/projects', { cache: 'no-store' });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.projects)) {
+        setProjects(data.projects);
+      }
+    } catch {
+      // ignore
+    }
+  }, [authenticated]);
+
+  const fetchLogs = useCallback(async () => {
+    if (!authenticated) return;
+    setLogsLoading(true);
+    try {
+      const res = await fetch('/api/logs', { cache: 'no-store' });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.logs)) {
+        setLogs(data.logs);
+      }
+    } finally {
+      setLogsLoading(false);
+    }
+  }, [authenticated]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    fetchWaStatus();
+    const intervalMs = wa?.connected ? 10000 : 3500;
+    const id = setInterval(fetchWaStatus, intervalMs);
+    return () => clearInterval(id);
+  }, [authenticated, wa?.connected, fetchWaStatus]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    if (activeTab === 'keys') fetchProjects();
+    if (activeTab === 'logs') fetchLogs();
+  }, [authenticated, activeTab, fetchProjects, fetchLogs]);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
+
+  async function handleLogin(e: FormEvent) {
+    e.preventDefault();
+    setLoginError(null);
+    setLoginLoading(true);
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setLoginError(data.error || 'Authentication failed.');
+      } else {
+        setPassword('');
+        await loadSession();
+      }
+    } catch {
+      setLoginError('Network error. Please try again.');
+    } finally {
+      setLoginLoading(false);
+    }
+  }
+
+  async function handleAdminLogout() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    setAuthenticated(false);
+    setWa(null);
+    setConfirmDisconnect(false);
+  }
+
+  async function handleWaLogout() {
+    setWaActionLoading(true);
+    setConfirmDisconnect(false);
+    try {
+      await fetch('/api/wa/logout', { method: 'POST' });
+      await fetchWaStatus();
+    } finally {
+      setWaActionLoading(false);
+    }
+  }
+
+  async function handleWaReconnect() {
+    setWaActionLoading(true);
+    try {
+      await fetch('/api/wa/reconnect', { method: 'POST' });
+      setTimeout(fetchWaStatus, 1500);
+    } finally {
+      setWaActionLoading(false);
+    }
+  }
+
+  async function handleSendOtp(e: FormEvent) {
+    e.preventDefault();
+    setSendNotice(null);
+    setSendLoading(true);
+    try {
+      const res = await fetch('/api/v1/otp/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone,
+          purpose,
+          appName: appName.trim() || defaultAppName,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setSendNotice({ type: 'error', text: data.error || 'Failed to send OTP.' });
+        if (data.retryAfterSeconds) setCooldown(Number(data.retryAfterSeconds));
+      } else {
+        setSendNotice({
+          type: 'success',
+          text: `OTP sent to +${data.phone}. Expires in ${Math.round(Number(data.expiresInSeconds || 300) / 60)} minutes.`,
+        });
+        setVerifyPhone(data.phone);
+        setVerifyPurpose(purpose);
+        setCooldown(Number(data.cooldownSeconds || 60));
+      }
+    } catch {
+      setSendNotice({ type: 'error', text: 'Request failed. Check your connection and try again.' });
+    } finally {
+      setSendLoading(false);
+    }
+  }
+
+  async function handleVerifyOtp(e: FormEvent) {
+    e.preventDefault();
+    setVerifyNotice(null);
+    setVerifyLoading(true);
+    try {
+      const res = await fetch('/api/v1/otp/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: verifyPhone || phone,
+          purpose: verifyPurpose,
+          otp: otpInput,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.verified) {
+        setVerifyNotice({ type: 'error', text: data.error || 'OTP verification failed.' });
+      } else {
+        setVerifyNotice({
+          type: 'success',
+          text: `Code verified for +${data.phone}.`,
+        });
+        setOtpInput('');
+      }
+    } catch {
+      setVerifyNotice({ type: 'error', text: 'Verification request failed.' });
+    } finally {
+      setVerifyLoading(false);
+    }
+  }
+
+  async function handleCreateProject(e: FormEvent) {
+    e.preventDefault();
+    setProjError(null);
+    setNewlyCreatedKey(null);
+    setProjLoading(true);
+    try {
+      const res = await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: projName,
+          brandName: projBrand || projName,
+          otpLength: projOtpLen,
+          expiryMinutes: projExpiry,
+          allowedOrigins: projOrigins,
+          messageTemplate: projTemplate,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setProjError(data.error || 'Could not create API key.');
+      } else {
+        setNewlyCreatedKey({ name: data.project.name, rawKey: data.rawKey });
+        setProjName('');
+        setProjBrand('');
+        setProjOrigins('');
+        setProjTemplate('');
+        setShowAdvanced(false);
+        await fetchProjects();
+      }
+    } catch {
+      setProjError('Network error while creating API key.');
+    } finally {
+      setProjLoading(false);
+    }
+  }
+
+  async function handleToggleProject(p: ProjectKey) {
+    await fetch(`/api/projects/${p.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active: !p.active }),
+    });
+    fetchProjects();
+  }
+
+  async function handleDeleteProject(id: string) {
+    setConfirmDeleteId(null);
+    await fetch(`/api/projects/${id}`, { method: 'DELETE' });
+    fetchProjects();
+  }
+
+  function copyText(key: string, text: string) {
+    navigator.clipboard.writeText(text);
+    setCopied(key);
+    setTimeout(() => setCopied(null), 1800);
+  }
+
+  if (!authChecked) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="h-7 w-7 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent" />
+      </main>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-gradient-to-b from-slate-50 to-slate-100 px-4">
+        <div className="w-full max-w-sm rounded-2xl border border-slate-200/90 bg-white p-8 shadow-sm">
+          <div className="mb-6 flex flex-col items-center text-center">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-sm">
+              <ShieldIcon className="h-6 w-6" />
+            </div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900">WhatsApp OTP</h1>
+            <p className="mt-1 text-sm text-slate-500">Sign in to manage devices and API keys</p>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                Admin Password
+              </label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter password"
+                  required
+                  autoFocus
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-16 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-500 hover:text-slate-800"
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </div>
+
+            {loginError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+                {loginError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loginLoading}
+              className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {loginLoading ? 'Signing in...' : 'Sign In'}
+            </button>
+          </form>
+        </div>
+      </main>
+    );
+  }
+
+  const sampleKey = newlyCreatedKey?.rawKey || 'YOUR_API_KEY';
+
+  const integrationSnippets: Record<SdkLang, { label: string; code: string }> = {
+    node: {
+      label: 'JavaScript / Next.js',
+      code: `// Send OTP (call from your server / API route)
+const sendRes = await fetch("${origin}/api/v1/otp/send", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "x-api-key": process.env.WHATSAPP_OTP_API_KEY, // "${sampleKey}"
+  },
+  body: JSON.stringify({
+    phone: "923001234567",
+    purpose: "login",
+  }),
+});
+const sent = await sendRes.json();
+
+// Verify OTP
+const verifyRes = await fetch("${origin}/api/v1/otp/verify", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "x-api-key": process.env.WHATSAPP_OTP_API_KEY,
+  },
+  body: JSON.stringify({
+    phone: "923001234567",
+    purpose: "login",
+    otp: "482910",
+  }),
+});
+const result = await verifyRes.json();
+if (result.verified) {
+  // User verified — issue your application session or JWT
+}`,
+    },
+    php: {
+      label: 'PHP / Laravel',
+      code: `<?php
+require_once 'sdk/whatsapp_otp.php';
+
+$otp = new WhatsAppOtpClient('${origin}', '${sampleKey}');
+
+// Send OTP
+$sent = $otp->send('923001234567', 'login');
+
+// Verify OTP
+$check = $otp->verify('923001234567', '482910', 'login');
+if (!empty($check['verified'])) {
+    // Verification succeeded
+}`,
+    },
+    python: {
+      label: 'Python',
+      code: `from sdk.whatsapp_otp import WhatsAppOtpClient
+
+otp = WhatsAppOtpClient(
+    base_url="${origin}",
+    api_key="${sampleKey}",
+)
+
+# Send OTP
+sent = otp.send("923001234567", purpose="login")
+
+# Verify OTP
+result = otp.verify("923001234567", "482910", purpose="login")
+if result.get("verified"):
+    print("Verification succeeded")`,
+    },
+    flutter: {
+      label: 'Flutter / Dart',
+      code: `import 'whatsapp_otp.dart';
+
+// Recommended: proxy requests through your backend so API keys stay server-side.
+final otp = WhatsAppOtpClient(
+  baseUrl: '${origin}',
+  apiKey: '${sampleKey}',
+);
+
+final sent = await otp.send('923001234567', purpose: 'login');
+final check = await otp.verify('923001234567', '482910', purpose: 'login');
+
+if (check['verified'] == true) {
+  // Verification succeeded
+}`,
+    },
+    curl: {
+      label: 'cURL',
+      code: `# Check service status
+curl "${origin}/api/v1/status" \\
+  -H "x-api-key: ${sampleKey}"
+
+# Send OTP
+curl -X POST "${origin}/api/v1/otp/send" \\
+  -H "Content-Type: application/json" \\
+  -H "x-api-key: ${sampleKey}" \\
+  -d '{"phone": "923001234567", "purpose": "login"}'
+
+# Verify OTP
+curl -X POST "${origin}/api/v1/otp/verify" \\
+  -H "Content-Type: application/json" \\
+  -H "x-api-key: ${sampleKey}" \\
+  -d '{"phone": "923001234567", "purpose": "login", "otp": "482910"}'`,
+    },
+  };
+
+  const statusMeta = (() => {
+    switch (wa?.status) {
+      case 'CONNECTED':
+        return {
+          label: 'Connected',
+          pill: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          dot: 'bg-emerald-500',
+        };
+      case 'WAITING_QR':
+        return {
+          label: 'Scan QR Code',
+          pill: 'bg-amber-50 text-amber-700 border-amber-200',
+          dot: 'bg-amber-500 animate-pulse',
+        };
+      case 'INITIALIZING':
+        return {
+          label: 'Connecting',
+          pill: 'bg-sky-50 text-sky-700 border-sky-200',
+          dot: 'bg-sky-500 animate-pulse',
+        };
+      default:
+        return {
+          label: wa?.status === 'WORKER_OFFLINE' ? 'Worker Offline' : 'Disconnected',
+          pill: 'bg-rose-50 text-rose-700 border-rose-200',
+          dot: 'bg-rose-500',
+        };
+    }
+  })();
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      {/* Top Navigation Bar */}
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3.5 sm:px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm">
+              <ShieldIcon className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-base font-semibold tracking-tight text-slate-900">WhatsApp OTP</h1>
+              <p className="hidden text-xs text-slate-500 sm:block">Verification & API Gateway</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <span className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium ${statusMeta.pill}`}>
+              <span className={`h-2 w-2 rounded-full ${statusMeta.dot}`} />
+              {statusMeta.label}
+            </span>
+            <button
+              onClick={handleAdminLogout}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+
+        {/* Clean Tab Bar */}
+        <div className="mx-auto max-w-5xl px-4 sm:px-6">
+          <nav className="-mb-px flex gap-1 overflow-x-auto">
+            {(
+              [
+                { id: 'overview', label: 'Overview', icon: QrIcon },
+                { id: 'keys', label: 'API Keys', icon: KeyIcon },
+                { id: 'integrate', label: 'Integrate', icon: CodeIcon },
+                { id: 'logs', label: 'Activity Logs', icon: ActivityIcon },
+              ] as { id: ActiveTab; label: string; icon: typeof QrIcon }[]
+            ).map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                onClick={() => setActiveTab(id)}
+                className={`inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium transition ${
+                  activeTab === id
+                    ? 'border-emerald-600 text-emerald-700'
+                    : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                {label}
+              </button>
+            ))}
+          </nav>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+        {/* TAB 1: OVERVIEW (WHATSAPP + OTP CONSOLE) */}
+        {activeTab === 'overview' && (
+          <div className="grid gap-6 lg:grid-cols-12">
+            {/* Left: WhatsApp Device Card */}
+            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-5">
+              <div className="mb-5 flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">WhatsApp Device</h2>
+                  <p className="text-xs text-slate-500">Link once to enable automated OTP delivery</p>
+                </div>
+                <button
+                  onClick={fetchWaStatus}
+                  title="Refresh status"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+                >
+                  <RefreshIcon className="h-3.5 w-3.5" />
+                  Refresh
+                </button>
+              </div>
+
+              {wa?.connected && wa.user ? (
+                <div className="space-y-5">
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-5 text-center">
+                    <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-600 text-white">
+                      <CheckCircleIcon className="h-6 w-6" />
+                    </div>
+                    <p className="text-xs font-medium uppercase tracking-wider text-emerald-700">
+                      Active Session
+                    </p>
+                    <p className="mt-1 text-xl font-bold tracking-tight text-slate-900">
+                      +{wa.user.phone}
+                    </p>
+                    {wa.user.name && (
+                      <p className="mt-0.5 text-xs text-slate-600">{wa.user.name}</p>
+                    )}
+                  </div>
+
+                  {!confirmDisconnect ? (
+                    <button
+                      onClick={() => setConfirmDisconnect(true)}
+                      disabled={waActionLoading}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                    >
+                      Disconnect Device
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-2.5">
+                      <span className="flex-1 pl-1 text-xs font-medium text-rose-800">
+                        Unlink this WhatsApp?
+                      </span>
+                      <button
+                        onClick={() => setConfirmDisconnect(false)}
+                        className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        onClick={handleWaLogout}
+                        disabled={waActionLoading}
+                        className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+                      >
+                        {waActionLoading ? 'Unlinking...' : 'Confirm'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : wa?.status === 'WAITING_QR' && wa.qrDataUrl ? (
+                <div className="space-y-4">
+                  <div className="flex justify-center rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={wa.qrDataUrl}
+                      alt="WhatsApp pairing QR code"
+                      className="h-56 w-56 rounded-xl bg-white p-2 shadow-sm"
+                    />
+                  </div>
+                  <ol className="space-y-1.5 rounded-xl bg-slate-50 p-4 text-xs text-slate-600">
+                    <li className="flex gap-2">
+                      <span className="font-semibold text-emerald-700">1.</span>
+                      <span>Open <strong>WhatsApp</strong> on your phone.</span>
+                    </li>
+                    <li className="flex gap-2">
+                      <span className="font-semibold text-emerald-700">2.</span>
+                      <span>Go to <strong>Linked Devices → Link a Device</strong>.</span>
+                    </li>
+                    <li className="flex gap-2">
+                      <span className="font-semibold text-emerald-700">3.</span>
+                      <span>Scan this code. It refreshes automatically.</span>
+                    </li>
+                  </ol>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50 px-6 py-10 text-center">
+                  <div className="mb-3 h-8 w-8 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent" />
+                  <p className="text-sm font-semibold text-slate-800">
+                    {wa?.status === 'WORKER_OFFLINE'
+                      ? 'WhatsApp Worker Offline'
+                      : 'Preparing QR Code...'}
+                  </p>
+                  {wa?.lastError && (
+                    <p className="mt-2 max-w-xs text-xs text-rose-600">{wa.lastError}</p>
+                  )}
+                  <button
+                    onClick={handleWaReconnect}
+                    disabled={waActionLoading}
+                    className="mt-4 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                  >
+                    {waActionLoading ? 'Reconnecting...' : 'Retry Connection'}
+                  </button>
+                </div>
+              )}
+            </section>
+
+            {/* Right: Unified Send & Verify OTP Console */}
+            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-7">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">OTP Console</h2>
+                  <p className="text-xs text-slate-500">Send and verify live WhatsApp verification codes</p>
+                </div>
+
+                {/* Segmented Toggle */}
+                <div className="inline-flex rounded-xl bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setConsoleMode('send')}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                      consoleMode === 'send'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    Send OTP
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConsoleMode('verify')}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                      consoleMode === 'verify'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    Verify OTP
+                  </button>
+                </div>
+              </div>
+
+              {consoleMode === 'send' ? (
+                <form onSubmit={handleSendOtp} className="space-y-4">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                      Recipient WhatsApp Number
+                    </label>
+                    <input
+                      type="text"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="e.g., 923001234567 or 03001234567"
+                      required
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                    />
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                        Purpose
+                      </label>
+                      <select
+                        value={purpose}
+                        onChange={(e) => setPurpose(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                      >
+                        <option value="login">Login</option>
+                        <option value="signup">Sign Up</option>
+                        <option value="reset_password">Password Reset</option>
+                        <option value="verification">General Verification</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                        Sender Name (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={appName}
+                        onChange={(e) => setAppName(e.target.value)}
+                        placeholder={defaultAppName}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                      />
+                    </div>
+                  </div>
+
+                  {sendNotice && (
+                    <div
+                      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-xs font-medium ${
+                        sendNotice.type === 'success'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : 'border-rose-200 bg-rose-50 text-rose-700'
+                      }`}
+                    >
+                      <span>{sendNotice.text}</span>
+                      {sendNotice.type === 'success' && (
+                        <button
+                          type="button"
+                          onClick={() => setConsoleMode('verify')}
+                          className="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          Verify Now →
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={sendLoading || cooldown > 0 || !wa?.connected}
+                    className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+                  >
+                    {sendLoading
+                      ? 'Sending OTP...'
+                      : cooldown > 0
+                      ? `Resend available in ${cooldown}s`
+                      : !wa?.connected
+                      ? 'Connect WhatsApp Device First'
+                      : 'Send Verification Code'}
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleVerifyOtp} className="space-y-4">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                        Phone Number
+                      </label>
+                      <input
+                        type="text"
+                        value={verifyPhone}
+                        onChange={(e) => setVerifyPhone(e.target.value)}
+                        placeholder="923001234567"
+                        required
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                        Purpose
+                      </label>
+                      <select
+                        value={verifyPurpose}
+                        onChange={(e) => setVerifyPurpose(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                      >
+                        <option value="login">Login</option>
+                        <option value="signup">Sign Up</option>
+                        <option value="reset_password">Password Reset</option>
+                        <option value="verification">General Verification</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                      Verification Code
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={otpInput}
+                      onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="Enter 6-digit code"
+                      required
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-3 text-center font-mono text-lg font-semibold tracking-[0.35em] text-slate-900 outline-none placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                    />
+                  </div>
+
+                  {verifyNotice && (
+                    <div
+                      className={`rounded-xl border px-3.5 py-3 text-xs font-medium ${
+                        verifyNotice.type === 'success'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : 'border-rose-200 bg-rose-50 text-rose-700'
+                      }`}
+                    >
+                      {verifyNotice.text}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={verifyLoading}
+                    className="w-full rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {verifyLoading ? 'Verifying...' : 'Verify Code'}
+                  </button>
+                </form>
+              )}
+
+              {/* Quick Info Strip */}
+              <div className="mt-6 grid grid-cols-3 gap-3 border-t border-slate-100 pt-5 text-center">
+                <div className="rounded-xl bg-slate-50 px-3 py-2.5">
+                  <p className="text-[11px] text-slate-500">Code Expiry</p>
+                  <p className="mt-0.5 text-sm font-semibold text-slate-900">5 mins</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 px-3 py-2.5">
+                  <p className="text-[11px] text-slate-500">Resend Cooldown</p>
+                  <p className="mt-0.5 text-sm font-semibold text-slate-900">60 sec</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 px-3 py-2.5">
+                  <p className="text-[11px] text-slate-500">Security</p>
+                  <p className="mt-0.5 text-sm font-semibold text-slate-900">SHA-256</p>
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* TAB 2: API KEYS */}
+        {activeTab === 'keys' && (
+          <div className="grid gap-6 lg:grid-cols-12">
+            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-5">
+              <h2 className="text-base font-semibold text-slate-900">Create API Key</h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Connect any external website or mobile application.
+              </p>
+
+              <form onSubmit={handleCreateProject} className="mt-5 space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                    Project Name *
+                  </label>
+                  <input
+                    type="text"
+                    value={projName}
+                    onChange={(e) => setProjName(e.target.value)}
+                    placeholder="e.g., Online Store"
+                    required
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                    WhatsApp Sender Name
+                  </label>
+                  <input
+                    type="text"
+                    value={projBrand}
+                    onChange={(e) => setProjBrand(e.target.value)}
+                    placeholder="Shown at top of OTP message"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+
+                {/* Collapsible Advanced Settings */}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvanced((v) => !v)}
+                    className="text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+                  >
+                    {showAdvanced ? '− Hide advanced settings' : '+ Advanced settings (digits, expiry, template)'}
+                  </button>
+
+                  {showAdvanced && (
+                    <div className="mt-3 space-y-3.5 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="mb-1 block text-xs font-medium text-slate-700">
+                            Code Length
+                          </label>
+                          <select
+                            value={projOtpLen}
+                            onChange={(e) => setProjOtpLen(Number(e.target.value))}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                          >
+                            <option value={6}>6 digits</option>
+                            <option value={4}>4 digits</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-medium text-slate-700">
+                            Expiry (mins)
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={30}
+                            value={projExpiry}
+                            onChange={(e) => setProjExpiry(Number(e.target.value))}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-700">
+                          Allowed Origins (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={projOrigins}
+                          onChange={(e) => setProjOrigins(e.target.value)}
+                          placeholder="https://example.com, http://localhost:3001"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-700">
+                          Custom Message Template (Optional)
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={projTemplate}
+                          onChange={(e) => setProjTemplate(e.target.value)}
+                          placeholder="*{{APP}}*: Your code is *{{OTP}}*. Valid for {{EXPIRY}} mins."
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                        />
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          Variables: <code>{'{{OTP}}'}</code>, <code>{'{{APP}}'}</code>, <code>{'{{EXPIRY}}'}</code>
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {projError && (
+                  <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                    {projError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={projLoading}
+                  className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {projLoading ? 'Generating...' : 'Generate API Key'}
+                </button>
+              </form>
+            </section>
+
+            <section className="space-y-4 lg:col-span-7">
+              {newlyCreatedKey && (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 shadow-sm">
+                  <p className="text-sm font-semibold text-emerald-900">
+                    API Key created for {newlyCreatedKey.name}
+                  </p>
+                  <p className="mt-0.5 text-xs text-emerald-700">
+                    Copy and save this key now. For security, it will not be displayed again.
+                  </p>
+                  <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-white p-2.5">
+                    <code className="flex-1 break-all font-mono text-xs text-slate-800">
+                      {newlyCreatedKey.rawKey}
+                    </code>
+                    <button
+                      onClick={() => copyText('newkey', newlyCreatedKey.rawKey)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      <CopyIcon />
+                      {copied === 'newkey' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <div className="mb-4 flex items-center justify-between">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">
+                      Connected Projects ({projects.length})
+                    </h2>
+                    <p className="text-xs text-slate-500">Manage access keys for your applications</p>
+                  </div>
+                  <button
+                    onClick={fetchProjects}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    <RefreshIcon className="h-3.5 w-3.5" />
+                    Refresh
+                  </button>
+                </div>
+
+                {projects.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-6 py-10 text-center">
+                    <p className="text-sm font-medium text-slate-700">No project keys yet</p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Generate your first API key on the left to integrate WhatsApp OTP into any app.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {projects.map((p) => (
+                      <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 py-4 first:pt-0 last:pb-0">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-slate-900">{p.name}</span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                p.active
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {p.active ? 'Active' : 'Paused'}
+                            </span>
+                          </div>
+                          <p className="mt-1 font-mono text-xs text-slate-500">{p.keyPrefix}</p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            Sender: <strong className="font-medium text-slate-700">{p.brandName}</strong> · {p.otpLength}-digit · {p.expiryMinutes}m expiry · <strong className="font-medium text-emerald-700">{p.usageCount}</strong> sent
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => handleToggleProject(p)}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                          >
+                            {p.active ? 'Pause' : 'Resume'}
+                          </button>
+
+                          {confirmDeleteId === p.id ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                onClick={() => handleDeleteProject(p.id)}
+                                className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => setConfirmDeleteId(p.id)}
+                              className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                            >
+                              Revoke
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* TAB 3: INTEGRATE */}
+        {activeTab === 'integrate' && (
+          <section className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            {/* Simple 3-Step Strip */}
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-xs font-semibold text-white">
+                  1
+                </span>
+                <p className="mt-2 text-sm font-semibold text-slate-900">Create an API Key</p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Open the API Keys tab and generate a dedicated key for your project.
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-xs font-semibold text-white">
+                  2
+                </span>
+                <p className="mt-2 text-sm font-semibold text-slate-900">Send OTP via API</p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Call <code className="font-mono text-emerald-700">POST /api/v1/otp/send</code> from your backend.
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-xs font-semibold text-white">
+                  3
+                </span>
+                <p className="mt-2 text-sm font-semibold text-slate-900">Verify User Code</p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Call <code className="font-mono text-emerald-700">POST /api/v1/otp/verify</code> and check <code className="font-mono">verified: true</code>.
+                </p>
+              </div>
+            </div>
+
+            {/* Language Selector + Code Block */}
+            <div>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {(Object.keys(integrationSnippets) as SdkLang[]).map((lang) => (
+                    <button
+                      key={lang}
+                      onClick={() => setSdkLang(lang)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                        sdkLang === lang
+                          ? 'bg-slate-900 text-white'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                      }`}
+                    >
+                      {integrationSnippets[lang].label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  onClick={() => copyText(sdkLang, integrationSnippets[sdkLang].code)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                >
+                  <CopyIcon />
+                  {copied === sdkLang ? 'Copied' : 'Copy Snippet'}
+                </button>
+              </div>
+
+              <div className="overflow-hidden rounded-xl bg-slate-900 p-5 shadow-inner">
+                <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-slate-100">
+                  {integrationSnippets[sdkLang].code}
+                </pre>
+              </div>
+            </div>
+
+            {/* Endpoint Reference */}
+            <div className="grid gap-3 md:grid-cols-3">
+              <div className="rounded-xl border border-slate-200 p-4">
+                <span className="inline-block rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700">
+                  GET /api/v1/status
+                </span>
+                <p className="mt-2 text-xs text-slate-600">
+                  Validate your API key and check whether WhatsApp is connected and ready.
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-4">
+                <span className="inline-block rounded bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700">
+                  POST /api/v1/otp/send
+                </span>
+                <p className="mt-2 text-xs text-slate-600">
+                  Dispatch a time-limited OTP. Accepts <code className="font-mono">phone</code>, <code className="font-mono">purpose</code>, and optional <code className="font-mono">appName</code>.
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-4">
+                <span className="inline-block rounded bg-violet-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-violet-700">
+                  POST /api/v1/otp/verify
+                </span>
+                <p className="mt-2 text-xs text-slate-600">
+                  Verify the code once and receive a signed <code className="font-mono">verificationToken</code>.
+                </p>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* TAB 4: ACTIVITY LOGS */}
+        {activeTab === 'logs' && (
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="mb-5 flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">Recent Activity</h2>
+                <p className="text-xs text-slate-500">
+                  Last 30 OTP dispatch and verification events (automatically cleared after 7 days)
+                </p>
+              </div>
+              <button
+                onClick={fetchLogs}
+                disabled={logsLoading}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                <RefreshIcon className="h-3.5 w-3.5" />
+                {logsLoading ? 'Refreshing...' : 'Refresh'}
+              </button>
+            </div>
+
+            {logs.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-6 py-10 text-center">
+                <p className="text-sm font-medium text-slate-700">No activity recorded yet</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  OTP requests sent from this console or connected apps will appear here.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500">
+                      <th className="py-2.5 pr-4 font-medium">Time</th>
+                      <th className="py-2.5 pr-4 font-medium">Project</th>
+                      <th className="py-2.5 pr-4 font-medium">Action</th>
+                      <th className="py-2.5 pr-4 font-medium">Phone</th>
+                      <th className="py-2.5 pr-4 font-medium">Purpose</th>
+                      <th className="py-2.5 pr-4 font-medium">Result</th>
+                      <th className="py-2.5 font-medium">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {logs.map((log) => (
+                      <tr key={log.id} className="text-slate-700">
+                        <td className="whitespace-nowrap py-3 pr-4 text-slate-500">
+                          {new Date(log.createdAt).toLocaleString()}
+                        </td>
+                        <td className="py-3 pr-4 font-medium text-slate-900">{log.projectName}</td>
+                        <td className="py-3 pr-4">
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
+                            {log.action}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap py-3 pr-4 font-mono text-slate-600">
+                          {log.phoneMasked}
+                        </td>
+                        <td className="py-3 pr-4 text-slate-500">{log.purpose}</td>
+                        <td className="py-3 pr-4">
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                              log.status === 'SUCCESS'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            {log.code}
+                          </span>
+                        </td>
+                        <td className="max-w-xs truncate py-3 text-slate-500">{log.detail || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
