@@ -6,7 +6,7 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import QRCode from 'qrcode';
-import { loadAuthState } from './mongoAuthState.js';
+import { loadAuthState } from './postgresAuthState.js';
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
 

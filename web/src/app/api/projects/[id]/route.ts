@@ -1,38 +1,68 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { isAdminAuthenticated } from '@/lib/auth';
-import { deleteProjectApiKey, toggleProjectApiKey } from '@/lib/projects';
+import { getCurrentUser } from '@/lib/auth';
+import { addActivityLog } from '@/lib/logs';
+import { deleteProjectApiKey, getProjectById, toggleProjectApiKey } from '@/lib/projects';
 
 export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  if (!(await isAdminAuthenticated())) {
-    return NextResponse.json({ error: 'Admin login required.' }, { status: 401 });
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
   const { id } = await context.params;
   const body = await req.json().catch(() => ({}));
-  const updated = await toggleProjectApiKey(id, Boolean(body.active));
+  const nextActive = Boolean(body.active);
+  const existing = await getProjectById(id);
+  const updated = await toggleProjectApiKey(id, nextActive);
 
   if (!updated) {
     return NextResponse.json({ ok: false, error: 'API key not found.' }, { status: 404 });
   }
+
+  await addActivityLog({
+    category: 'API_KEY',
+    actor: `${user.name} (${user.email})`,
+    target: existing?.name || id,
+    action: nextActive ? 'KEY_RESUMED' : 'KEY_PAUSED',
+    status: 'SUCCESS',
+    code: nextActive ? 'KEY_RESUMED' : 'KEY_PAUSED',
+    detail: existing?.keyPrefix ? `Key ${existing.keyPrefix}` : undefined,
+    req,
+  });
+
   return NextResponse.json({ ok: true });
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  if (!(await isAdminAuthenticated())) {
-    return NextResponse.json({ error: 'Admin login required.' }, { status: 401 });
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
   const { id } = await context.params;
+  const existing = await getProjectById(id);
   const deleted = await deleteProjectApiKey(id);
 
   if (!deleted) {
     return NextResponse.json({ ok: false, error: 'API key not found.' }, { status: 404 });
   }
+
+  await addActivityLog({
+    category: 'API_KEY',
+    actor: `${user.name} (${user.email})`,
+    target: existing?.name || id,
+    action: 'KEY_DELETED',
+    status: 'SUCCESS',
+    code: 'KEY_DELETED',
+    detail: existing?.keyPrefix ? `Revoked ${existing.keyPrefix}` : 'API key permanently revoked',
+    req,
+  });
+
   return NextResponse.json({ ok: true });
 }

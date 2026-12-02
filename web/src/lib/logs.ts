@@ -1,31 +1,164 @@
 import crypto from 'node:crypto';
-import { getMongoDb } from './mongodb';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { NextRequest } from 'next/server';
+import { getDbPool } from './db';
 
-export interface OtpLogEntry {
+export type LogCategory = 'AUTH' | 'OTP' | 'API_KEY' | 'WHATSAPP';
+
+export interface ActivityLogEntry {
   id: string;
-  projectName: string;
-  phoneMasked: string;
-  purpose: string;
-  action: 'SEND' | 'VERIFY';
+  category: LogCategory;
+  actor: string;
+  target: string;
+  action: string;
   status: 'SUCCESS' | 'FAILED';
   code: string;
   detail?: string;
-  createdAt: Date;
+  ip?: string;
+  device?: string;
+  createdAt: string;
   expiresAt: Date;
 }
 
-declare global {
-  // eslint-disable-next-line no-var
-  var _memOtpLogs: OtpLogEntry[] | undefined;
-}
+export type OtpLogEntry = ActivityLogEntry;
 
-const memLogs = global._memOtpLogs ?? [];
-global._memOtpLogs = memLogs;
+const LOCAL_LOGS_FILE = path.resolve(process.cwd(), '.local-logs.json');
+const MAX_LOCAL_LOGS = 200;
 
 export function maskPhone(phone: string): string {
   const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '—';
   if (digits.length <= 6) return `+${digits}`;
   return `+${digits.slice(0, 4)}****${digits.slice(-3)}`;
+}
+
+export function extractRequestMeta(req?: NextRequest): { ip: string; device: string } {
+  if (!req) return { ip: '—', device: '—' };
+
+  const forwarded = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  const rawIp = forwarded || realIp || 'local';
+  const ip = rawIp === '::1' ? '127.0.0.1' : rawIp;
+
+  const ua = req.headers.get('user-agent') || '';
+  const browser = /Edg\//i.test(ua)
+    ? 'Edge'
+    : /Chrome\//i.test(ua)
+    ? 'Chrome'
+    : /Firefox\//i.test(ua)
+    ? 'Firefox'
+    : /Safari\//i.test(ua) && !/Chrome/i.test(ua)
+    ? 'Safari'
+    : /curl/i.test(ua)
+    ? 'cURL'
+    : /node|undici/i.test(ua)
+    ? 'Node.js'
+    : /python/i.test(ua)
+    ? 'Python'
+    : /dart|flutter/i.test(ua)
+    ? 'Flutter'
+    : 'API Client';
+
+  const os = /Windows/i.test(ua)
+    ? 'Windows'
+    : /Mac OS/i.test(ua)
+    ? 'macOS'
+    : /Android/i.test(ua)
+    ? 'Android'
+    : /iPhone|iPad/i.test(ua)
+    ? 'iOS'
+    : /Linux/i.test(ua)
+    ? 'Linux'
+    : '';
+
+  return { ip, device: os ? `${browser} · ${os}` : browser };
+}
+
+export function formatDuration(ms: number): string {
+  const totalSec = Math.max(1, Math.floor(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
+}
+
+async function readLocalLogs(): Promise<ActivityLogEntry[]> {
+  try {
+    const raw = await fs.readFile(LOCAL_LOGS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeLocalLogs(logs: ActivityLogEntry[]): Promise<void> {
+  await fs.writeFile(LOCAL_LOGS_FILE, JSON.stringify(logs.slice(0, MAX_LOCAL_LOGS), null, 2), 'utf8');
+}
+
+export async function addActivityLog(input: {
+  category: LogCategory;
+  actor: string;
+  target?: string;
+  action: string;
+  status: 'SUCCESS' | 'FAILED';
+  code: string;
+  detail?: string;
+  req?: NextRequest;
+}): Promise<void> {
+  const now = new Date();
+  const meta = extractRequestMeta(input.req);
+
+  const entry: ActivityLogEntry = {
+    id: crypto.randomUUID(),
+    category: input.category,
+    actor: input.actor.slice(0, 80),
+    target: (input.target || '—').slice(0, 80),
+    action: input.action.slice(0, 40),
+    status: input.status,
+    code: input.code.slice(0, 40),
+    detail: input.detail?.slice(0, 220),
+    ip: meta.ip,
+    device: meta.device,
+    createdAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
+  };
+
+  try {
+    const pool = await getDbPool();
+    if (pool) {
+      await pool.query('DELETE FROM activity_logs WHERE expires_at < NOW()');
+      await pool.query(
+        `INSERT INTO activity_logs (
+          id, category, actor, target, action, status, code,
+          detail, ip, device, created_at, expires_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [
+          entry.id,
+          entry.category,
+          entry.actor,
+          entry.target,
+          entry.action,
+          entry.status,
+          entry.code,
+          entry.detail || null,
+          entry.ip || null,
+          entry.device || null,
+          entry.createdAt,
+          entry.expiresAt,
+        ]
+      );
+      return;
+    }
+    const existing = await readLocalLogs();
+    existing.unshift(entry);
+    await writeLocalLogs(existing);
+  } catch {
+    // Never interrupt primary request flow if audit logging fails
+  }
 }
 
 export async function addOtpLog(input: {
@@ -36,44 +169,87 @@ export async function addOtpLog(input: {
   status: 'SUCCESS' | 'FAILED';
   code: string;
   detail?: string;
+  req?: NextRequest;
 }): Promise<void> {
-  const now = new Date();
-  const entry: OtpLogEntry = {
-    id: crypto.randomUUID(),
-    projectName: input.projectName,
-    phoneMasked: maskPhone(input.phone),
-    purpose: input.purpose,
-    action: input.action,
+  await addActivityLog({
+    category: 'OTP',
+    actor: input.projectName,
+    target: maskPhone(input.phone),
+    action: input.action === 'SEND' ? 'OTP_SEND' : 'OTP_VERIFY',
     status: input.status,
     code: input.code,
-    detail: input.detail?.slice(0, 160),
-    createdAt: now,
-    // Keep logs for 7 days automatically
-    expiresAt: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000),
-  };
-
-  try {
-    const db = await getMongoDb();
-    if (db) {
-      await db.collection<OtpLogEntry>('otp_logs').insertOne(entry);
-      return;
-    }
-    memLogs.unshift(entry);
-    if (memLogs.length > 100) memLogs.length = 100;
-  } catch {
-    // Never block OTP flow if logging fails
-  }
+    detail: input.detail ? `${input.purpose} · ${input.detail}` : `Purpose: ${input.purpose}`,
+    req: input.req,
+  });
 }
 
-export async function getRecentOtpLogs(limit = 30): Promise<OtpLogEntry[]> {
-  const db = await getMongoDb();
-  if (db) {
-    return db
-      .collection<OtpLogEntry>('otp_logs')
-      .find({})
-      .sort({ createdAt: -1 })
-      .limit(limit)
-      .toArray();
+export async function getRecentActivityLogs(options?: {
+  limit?: number;
+  category?: string;
+}): Promise<ActivityLogEntry[]> {
+  const limit = Math.min(100, Math.max(1, options?.limit || 80));
+  const category = options?.category && options.category !== 'ALL' ? options.category : null;
+
+  const pool = await getDbPool();
+  if (pool) {
+    const { rows } = category
+      ? await pool.query(
+          `SELECT * FROM activity_logs WHERE category = $1 ORDER BY created_at DESC LIMIT $2`,
+          [category, limit]
+        )
+      : await pool.query(`SELECT * FROM activity_logs ORDER BY created_at DESC LIMIT $1`, [limit]);
+
+    return rows.map((row) => ({
+      id: String(row.id),
+      category: (row.category || 'OTP') as LogCategory,
+      actor: String(row.actor || 'System'),
+      target: String(row.target || '—'),
+      action: String(row.action || ''),
+      status: (row.status === 'FAILED' ? 'FAILED' : 'SUCCESS') as 'SUCCESS' | 'FAILED',
+      code: String(row.code || ''),
+      detail: row.detail ? String(row.detail) : undefined,
+      ip: row.ip ? String(row.ip) : undefined,
+      device: row.device ? String(row.device) : undefined,
+      createdAt: new Date(row.created_at).toISOString(),
+      expiresAt: new Date(row.expires_at),
+    }));
   }
-  return memLogs.slice(0, limit);
+
+  const all = await readLocalLogs();
+  const filtered = category ? all.filter((l) => l.category === category) : all;
+  return filtered.slice(0, limit);
+}
+
+export async function deleteActivityLog(id: string): Promise<boolean> {
+  const pool = await getDbPool();
+  if (pool) {
+    const res = await pool.query('DELETE FROM activity_logs WHERE id = $1', [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  const all = await readLocalLogs();
+  const next = all.filter((l) => l.id !== id);
+  if (next.length === all.length) return false;
+  await writeLocalLogs(next);
+  return true;
+}
+
+export async function clearAllActivityLogs(category?: string): Promise<number> {
+  const targetCategory = category && category !== 'ALL' ? category : null;
+  const pool = await getDbPool();
+  if (pool) {
+    const res = targetCategory
+      ? await pool.query('DELETE FROM activity_logs WHERE category = $1', [targetCategory])
+      : await pool.query('DELETE FROM activity_logs');
+    return res.rowCount ?? 0;
+  }
+
+  const all = await readLocalLogs();
+  if (!targetCategory) {
+    await writeLocalLogs([]);
+    return all.length;
+  }
+  const remaining = all.filter((l) => l.category !== targetCategory);
+  await writeLocalLogs(remaining);
+  return all.length - remaining.length;
 }

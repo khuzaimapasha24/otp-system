@@ -12,7 +12,5 @@ services:
         value: production
       - key: WORKER_SECRET
         sync: false
-      - key: MONGODB_URI
+      - key: DATABASE_URL
         sync: false
-      - key: MONGODB_DB_NAME
-        value: otp_system

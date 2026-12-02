@@ -10,6 +10,7 @@ export interface SessionUser {
   id: string;
   name: string;
   email: string;
+  loginAt?: number;
 }
 
 function safeCompare(a: string, b: string): boolean {
@@ -74,6 +75,7 @@ export function verifySessionToken(token: string | undefined): SessionUser | nul
       id: decoded.id,
       name: decoded.name || decoded.email.split('@')[0],
       email: decoded.email,
+      loginAt: decoded.iat,
     };
   } catch {
     return null;

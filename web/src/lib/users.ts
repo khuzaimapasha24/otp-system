@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { getMongoDb } from './mongodb';
+import { getDbPool } from './db';
 
 export interface UserRecord {
   id: string;
@@ -89,18 +89,21 @@ export async function createUserAccount(input: {
     createdAt: new Date().toISOString(),
   };
 
-  const db = await getMongoDb();
-  if (db) {
-    const col = db.collection<UserRecord>('users');
-    const existing = await col.findOne({ email });
-    if (existing) {
+  const pool = await getDbPool();
+  if (pool) {
+    const existing = await pool.query('SELECT id FROM users WHERE email = $1 LIMIT 1', [email]);
+    if (existing.rows.length > 0) {
       return {
         ok: false,
         error: 'An account with this email already exists. Please sign in instead.',
         status: 409,
       };
     }
-    await col.insertOne(user);
+    await pool.query(
+      `INSERT INTO users (id, name, email, password_hash, password_salt, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [user.id, user.name, user.email, user.passwordHash, user.passwordSalt, user.createdAt]
+    );
     return { ok: true, user: toPublic(user) };
   }
 
@@ -129,9 +132,23 @@ export async function authenticateUser(input: {
   }
 
   let record: UserRecord | null = null;
-  const db = await getMongoDb();
-  if (db) {
-    record = await db.collection<UserRecord>('users').findOne({ email });
+  const pool = await getDbPool();
+  if (pool) {
+    const { rows } = await pool.query(
+      `SELECT id, name, email, password_hash, password_salt, created_at
+       FROM users WHERE email = $1 LIMIT 1`,
+      [email]
+    );
+    if (rows[0]) {
+      record = {
+        id: rows[0].id,
+        name: rows[0].name,
+        email: rows[0].email,
+        passwordHash: rows[0].password_hash,
+        passwordSalt: rows[0].password_salt,
+        createdAt: new Date(rows[0].created_at).toISOString(),
+      };
+    }
   } else {
     const users = await readLocalUsers();
     record = users.find((u) => u.email === email) || null;

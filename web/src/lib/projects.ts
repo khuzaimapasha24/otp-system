@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { NextRequest } from 'next/server';
-import { getMongoDb } from './mongodb';
+import { getDbPool } from './db';
 
 export interface ProjectApiKey {
   id: string;
@@ -46,6 +46,23 @@ function toPublic(p: ProjectApiKey): PublicProjectApiKey {
     usageCount: p.usageCount,
     lastUsedAt: p.lastUsedAt,
     createdAt: p.createdAt,
+  };
+}
+
+function mapRow(row: Record<string, unknown>): PublicProjectApiKey {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    brandName: String(row.brand_name),
+    keyPrefix: String(row.key_prefix),
+    active: Boolean(row.active),
+    otpLength: Number(row.otp_length || 6),
+    expiryMinutes: Number(row.expiry_minutes || 5),
+    messageTemplate: String(row.message_template || ''),
+    allowedOrigins: Array.isArray(row.allowed_origins) ? (row.allowed_origins as string[]) : [],
+    usageCount: Number(row.usage_count || 0),
+    lastUsedAt: row.last_used_at ? new Date(String(row.last_used_at)) : null,
+    createdAt: new Date(String(row.created_at)),
   };
 }
 
@@ -98,9 +115,30 @@ export async function createProjectApiKey(input: {
     createdAt: new Date(),
   };
 
-  const db = await getMongoDb();
-  if (db) {
-    await db.collection<ProjectApiKey>('api_keys').insertOne(doc);
+  const pool = await getDbPool();
+  if (pool) {
+    await pool.query(
+      `INSERT INTO api_keys (
+        id, name, brand_name, key_prefix, key_hash, active,
+        otp_length, expiry_minutes, message_template, allowed_origins,
+        usage_count, last_used_at, created_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13)`,
+      [
+        doc.id,
+        doc.name,
+        doc.brandName,
+        doc.keyPrefix,
+        doc.keyHash,
+        doc.active,
+        doc.otpLength,
+        doc.expiryMinutes,
+        doc.messageTemplate,
+        JSON.stringify(doc.allowedOrigins),
+        doc.usageCount,
+        doc.lastUsedAt,
+        doc.createdAt,
+      ]
+    );
   } else {
     memProjects.unshift(doc);
   }
@@ -109,26 +147,30 @@ export async function createProjectApiKey(input: {
 }
 
 export async function listProjectApiKeys(): Promise<PublicProjectApiKey[]> {
-  const db = await getMongoDb();
-  if (db) {
-    const docs = await db
-      .collection<ProjectApiKey>('api_keys')
-      .find({})
-      .sort({ createdAt: -1 })
-      .toArray();
-    return docs.map(toPublic);
+  const pool = await getDbPool();
+  if (pool) {
+    const { rows } = await pool.query('SELECT * FROM api_keys ORDER BY created_at DESC');
+    return rows.map(mapRow);
   }
 
   return memProjects.map(toPublic);
 }
 
+export async function getProjectById(id: string): Promise<PublicProjectApiKey | null> {
+  const pool = await getDbPool();
+  if (pool) {
+    const { rows } = await pool.query('SELECT * FROM api_keys WHERE id = $1 LIMIT 1', [id]);
+    return rows[0] ? mapRow(rows[0]) : null;
+  }
+  const found = memProjects.find((p) => p.id === id);
+  return found ? toPublic(found) : null;
+}
+
 export async function toggleProjectApiKey(id: string, active: boolean): Promise<boolean> {
-  const db = await getMongoDb();
-  if (db) {
-    const res = await db
-      .collection<ProjectApiKey>('api_keys')
-      .updateOne({ id }, { $set: { active } });
-    return res.matchedCount > 0;
+  const pool = await getDbPool();
+  if (pool) {
+    const res = await pool.query('UPDATE api_keys SET active = $1 WHERE id = $2', [active, id]);
+    return (res.rowCount ?? 0) > 0;
   }
 
   const found = memProjects.find((p) => p.id === id);
@@ -138,10 +180,10 @@ export async function toggleProjectApiKey(id: string, active: boolean): Promise<
 }
 
 export async function deleteProjectApiKey(id: string): Promise<boolean> {
-  const db = await getMongoDb();
-  if (db) {
-    const res = await db.collection<ProjectApiKey>('api_keys').deleteOne({ id });
-    return res.deletedCount > 0;
+  const pool = await getDbPool();
+  if (pool) {
+    const res = await pool.query('DELETE FROM api_keys WHERE id = $1', [id]);
+    return (res.rowCount ?? 0) > 0;
   }
 
   const idx = memProjects.findIndex((p) => p.id === id);
@@ -164,7 +206,7 @@ export async function resolveProjectByApiKey(
       return {
         id: 'env-master-key',
         name: 'Default Master Key',
-        brandName: process.env.APP_NAME || 'OTP Verification',
+        brandName: process.env.APP_NAME || 'Verification',
         keyPrefix: 'env:OTP_API_KEY',
         active: true,
         otpLength: 6,
@@ -178,13 +220,15 @@ export async function resolveProjectByApiKey(
     }
   }
 
-  // 2. Check MongoDB / Memory project keys
+  // 2. Check Neon PostgreSQL / Memory project keys
   const keyHash = hashApiKey(rawKey);
-  const db = await getMongoDb();
-  if (db) {
-    const doc = await db.collection<ProjectApiKey>('api_keys').findOne({ keyHash });
-    if (!doc || !doc.active) return null;
-    return toPublic(doc);
+  const pool = await getDbPool();
+  if (pool) {
+    const { rows } = await pool.query(
+      'SELECT * FROM api_keys WHERE key_hash = $1 AND active = TRUE LIMIT 1',
+      [keyHash]
+    );
+    return rows[0] ? mapRow(rows[0]) : null;
   }
 
   const found = memProjects.find((p) => p.keyHash === keyHash && p.active);
@@ -194,11 +238,11 @@ export async function resolveProjectByApiKey(
 export async function recordProjectUsage(projectId: string): Promise<void> {
   if (!projectId || projectId === 'env-master-key' || projectId === 'admin-dashboard') return;
 
-  const db = await getMongoDb();
-  if (db) {
-    await db.collection<ProjectApiKey>('api_keys').updateOne(
-      { id: projectId },
-      { $inc: { usageCount: 1 }, $set: { lastUsedAt: new Date() } }
+  const pool = await getDbPool();
+  if (pool) {
+    await pool.query(
+      'UPDATE api_keys SET usage_count = usage_count + 1, last_used_at = NOW() WHERE id = $1',
+      [projectId]
     );
     return;
   }

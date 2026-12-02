@@ -1,21 +1,44 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
+import { addActivityLog } from '@/lib/logs';
 import { authenticateUser } from '@/lib/users';
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    const email = String(body?.email || '').trim().toLowerCase();
     const result = await authenticateUser({
-      email: String(body?.email || ''),
+      email,
       password: String(body?.password || ''),
     });
 
     if (!result.ok) {
+      await addActivityLog({
+        category: 'AUTH',
+        actor: email || 'Unknown',
+        target: 'Dashboard',
+        action: 'SIGN_IN',
+        status: 'FAILED',
+        code: 'LOGIN_FAILED',
+        detail: result.error,
+        req,
+      });
       return NextResponse.json(
         { ok: false, error: result.error },
         { status: 401 }
       );
     }
+
+    await addActivityLog({
+      category: 'AUTH',
+      actor: `${result.user.name} (${result.user.email})`,
+      target: 'Dashboard',
+      action: 'SIGN_IN',
+      status: 'SUCCESS',
+      code: 'SIGNED_IN',
+      detail: 'Active session started',
+      req,
+    });
 
     const token = createSessionToken(result.user);
     const res = NextResponse.json({ ok: true, user: result.user });

@@ -27,15 +27,19 @@ interface ProjectKey {
   createdAt: string;
 }
 
-interface OtpLog {
+type LogFilter = 'ALL' | 'AUTH' | 'OTP' | 'API_KEY' | 'WHATSAPP';
+
+interface ActivityLog {
   id: string;
-  projectName: string;
-  phoneMasked: string;
-  purpose: string;
-  action: 'SEND' | 'VERIFY';
+  category: 'AUTH' | 'OTP' | 'API_KEY' | 'WHATSAPP';
+  actor: string;
+  target: string;
+  action: string;
   status: 'SUCCESS' | 'FAILED';
   code: string;
   detail?: string;
+  ip?: string;
+  device?: string;
   createdAt: string;
 }
 
@@ -146,6 +150,7 @@ export default function DashboardPage() {
   // WhatsApp connection state
   const [wa, setWa] = useState<WaStatus | null>(null);
   const [waActionLoading, setWaActionLoading] = useState(false);
+  const [waRefreshing, setWaRefreshing] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
   // Send OTP state
@@ -184,8 +189,12 @@ export default function DashboardPage() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
   // Logs state
-  const [logs, setLogs] = useState<OtpLog[]>([]);
+  const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
+  const [logFilter, setLogFilter] = useState<LogFilter>('ALL');
+  const [deletingLogId, setDeletingLogId] = useState<string | null>(null);
+  const [clearingLogs, setClearingLogs] = useState(false);
+  const [confirmClearLogs, setConfirmClearLogs] = useState(false);
 
   // Integration Hub state
   const [sdkLang, setSdkLang] = useState<SdkLang>('node');
@@ -239,6 +248,19 @@ export default function DashboardPage() {
     }
   }, [authenticated]);
 
+  async function handleManualWaRefresh() {
+    if (waRefreshing) return;
+    setWaRefreshing(true);
+    try {
+      await Promise.all([
+        fetchWaStatus(),
+        new Promise((resolve) => setTimeout(resolve, 400)),
+      ]);
+    } finally {
+      setWaRefreshing(false);
+    }
+  }
+
   const fetchProjects = useCallback(async () => {
     if (!authenticated) return;
     setProjectsLoading(true);
@@ -255,19 +277,56 @@ export default function DashboardPage() {
     }
   }, [authenticated]);
 
-  const fetchLogs = useCallback(async () => {
-    if (!authenticated) return;
-    setLogsLoading(true);
+  const fetchLogs = useCallback(
+    async (categoryOverride?: LogFilter) => {
+      if (!authenticated) return;
+      const activeCategory = categoryOverride ?? logFilter;
+      setLogsLoading(true);
+      try {
+        const res = await fetch(
+          `/api/logs?category=${encodeURIComponent(activeCategory)}&limit=80`,
+          { cache: 'no-store' }
+        );
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.logs)) {
+          setLogs(data.logs);
+        }
+      } finally {
+        setLogsLoading(false);
+      }
+    },
+    [authenticated, logFilter]
+  );
+
+  async function handleDeleteLog(id: string) {
+    if (deletingLogId || clearingLogs) return;
+    setDeletingLogId(id);
     try {
-      const res = await fetch('/api/logs', { cache: 'no-store' });
-      const data = await res.json();
-      if (res.ok && Array.isArray(data.logs)) {
-        setLogs(data.logs);
+      const res = await fetch(`/api/logs/${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        setLogs((prev) => prev.filter((item) => item.id !== id));
       }
     } finally {
-      setLogsLoading(false);
+      setDeletingLogId(null);
     }
-  }, [authenticated]);
+  }
+
+  async function handleClearAllLogs() {
+    if (clearingLogs) return;
+    setClearingLogs(true);
+    try {
+      const res = await fetch(`/api/logs?category=${encodeURIComponent(logFilter)}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        setLogs([]);
+      }
+      await fetchLogs(logFilter);
+    } finally {
+      setClearingLogs(false);
+      setConfirmClearLogs(false);
+    }
+  }
 
   useEffect(() => {
     if (!authenticated) return;
@@ -967,12 +1026,14 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                   <p className="text-xs text-slate-500">Link once to enable automated OTP delivery</p>
                 </div>
                 <button
-                  onClick={fetchWaStatus}
+                  type="button"
+                  onClick={handleManualWaRefresh}
+                  disabled={waRefreshing}
                   title="Refresh status"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  <RefreshIcon className="h-3.5 w-3.5" />
-                  Refresh
+                  <RefreshIcon className={`h-3.5 w-3.5 ${waRefreshing ? 'animate-spin text-emerald-600' : ''}`} />
+                  {waRefreshing ? 'Refreshing...' : 'Refresh'}
                 </button>
               </div>
 
@@ -1916,80 +1977,206 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
 
         {/* TAB 4: ACTIVITY LOGS */}
         {activeTab === 'logs' && (
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="mb-5 flex items-center justify-between">
+          <div className="space-y-6">
+            {/* Header */}
+            <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h2 className="text-base font-semibold text-slate-900">Recent Activity</h2>
-                <p className="text-xs text-slate-500">
-                  Last 30 OTP dispatch and verification events (automatically cleared after 7 days)
+                <h2 className="text-2xl font-bold tracking-tight text-slate-900">Activity Logs</h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Full audit history of sign-ins, session durations, failed attempts, API keys, WhatsApp events, and OTP traffic.
                 </p>
               </div>
-              <button
-                onClick={fetchLogs}
-                disabled={logsLoading}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-              >
-                <RefreshIcon className="h-3.5 w-3.5" />
-                {logsLoading ? 'Refreshing...' : 'Refresh'}
-              </button>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => fetchLogs()}
+                  disabled={logsLoading || clearingLogs}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-600 shadow-sm transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <RefreshIcon className={`h-3.5 w-3.5 ${logsLoading ? 'animate-spin text-emerald-600' : ''}`} />
+                  {logsLoading ? 'Refreshing...' : 'Refresh'}
+                </button>
+
+                {logs.length > 0 && (
+                  clearingLogs ? (
+                    <button
+                      type="button"
+                      disabled
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white opacity-80"
+                    >
+                      <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                      Clearing...
+                    </button>
+                  ) : confirmClearLogs ? (
+                    <div className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 p-1 pl-2.5">
+                      <span className="text-xs font-medium text-rose-800">Clear logs?</span>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearLogs(false)}
+                        className="rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearAllLogs}
+                        className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-700"
+                      >
+                        Confirm
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearLogs(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+                    >
+                      Clear {logFilter === 'ALL' ? 'All' : logFilter.replace('_', ' ')}
+                    </button>
+                  )
+                )}
+              </div>
             </div>
 
-            {logs.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-6 py-10 text-center">
-                <p className="text-sm font-medium text-slate-700">No activity recorded yet</p>
-                <p className="mt-1 text-xs text-slate-500">
-                  OTP requests sent from this console or connected apps will appear here.
-                </p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-slate-500">
-                      <th className="py-2.5 pr-4 font-medium">Time</th>
-                      <th className="py-2.5 pr-4 font-medium">Project</th>
-                      <th className="py-2.5 pr-4 font-medium">Action</th>
-                      <th className="py-2.5 pr-4 font-medium">Phone</th>
-                      <th className="py-2.5 pr-4 font-medium">Purpose</th>
-                      <th className="py-2.5 pr-4 font-medium">Result</th>
-                      <th className="py-2.5 font-medium">Details</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {logs.map((log) => (
-                      <tr key={log.id} className="text-slate-700">
-                        <td className="whitespace-nowrap py-3 pr-4 text-slate-500">
-                          {new Date(log.createdAt).toLocaleString()}
-                        </td>
-                        <td className="py-3 pr-4 font-medium text-slate-900">{log.projectName}</td>
-                        <td className="py-3 pr-4">
-                          <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
-                            {log.action}
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap py-3 pr-4 font-mono text-slate-600">
-                          {log.phoneMasked}
-                        </td>
-                        <td className="py-3 pr-4 text-slate-500">{log.purpose}</td>
-                        <td className="py-3 pr-4">
-                          <span
-                            className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
-                              log.status === 'SUCCESS'
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-rose-50 text-rose-700'
+            {/* Category Filter Pills */}
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: 'ALL', label: 'All Events' },
+                  { id: 'AUTH', label: 'Auth & Sessions' },
+                  { id: 'OTP', label: 'OTP Traffic' },
+                  { id: 'API_KEY', label: 'API Keys' },
+                  { id: 'WHATSAPP', label: 'WhatsApp' },
+                ] as { id: LogFilter; label: string }[]
+              ).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    setLogFilter(cat.id);
+                    setConfirmClearLogs(false);
+                  }}
+                  className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                    logFilter === cat.id
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Logs Table Card */}
+            <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              {logs.length === 0 ? (
+                <div className="px-6 py-14 text-center">
+                  <p className="text-sm font-semibold text-slate-800">No activity recorded yet</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Sign-ins, sign-outs, failed attempts, API key changes, and OTP events will appear here automatically.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500">
+                        <th className="px-4 py-3 font-semibold">Time</th>
+                        <th className="px-4 py-3 font-semibold">Category</th>
+                        <th className="px-4 py-3 font-semibold">User / Actor</th>
+                        <th className="px-4 py-3 font-semibold">Action &amp; Target</th>
+                        <th className="px-4 py-3 font-semibold">Status</th>
+                        <th className="px-4 py-3 font-semibold">Details</th>
+                        <th className="px-4 py-3 text-right font-semibold">Delete</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {logs.map((log) => {
+                        const isRowDeleting = deletingLogId === log.id;
+                        const catBadge =
+                          log.category === 'AUTH'
+                            ? 'bg-violet-50 text-violet-700 ring-violet-200/80'
+                            : log.category === 'API_KEY'
+                            ? 'bg-sky-50 text-sky-700 ring-sky-200/80'
+                            : log.category === 'WHATSAPP'
+                            ? 'bg-teal-50 text-teal-700 ring-teal-200/80'
+                            : 'bg-emerald-50 text-emerald-700 ring-emerald-200/80';
+
+                        return (
+                          <tr
+                            key={log.id}
+                            className={`transition ${
+                              isRowDeleting ? 'bg-rose-50/40 opacity-60' : 'hover:bg-slate-50/70'
                             }`}
                           >
-                            {log.code}
-                          </span>
-                        </td>
-                        <td className="max-w-xs truncate py-3 text-slate-500">{log.detail || '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+                            <td className="whitespace-nowrap px-4 py-3.5 text-slate-500">
+                              {new Date(log.createdAt).toLocaleString()}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3.5">
+                              <span
+                                className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-semibold ring-1 ${catBadge}`}
+                              >
+                                {log.category.replace('_', ' ')}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <p className="font-semibold text-slate-900">{log.actor}</p>
+                              {(log.device || log.ip) && (
+                                <p className="mt-0.5 text-[11px] text-slate-400">
+                                  {[log.device, log.ip].filter((v) => v && v !== '—').join(' · ') || '—'}
+                                </p>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3.5">
+                              <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
+                                {log.action}
+                              </span>
+                              {log.target && log.target !== '—' && (
+                                <p className="mt-1 font-mono text-[11px] text-slate-500">{log.target}</p>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3.5">
+                              <span
+                                className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                                  log.status === 'SUCCESS'
+                                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80'
+                                    : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/80'
+                                }`}
+                              >
+                                {log.code}
+                              </span>
+                            </td>
+                            <td className="max-w-xs px-4 py-3.5 text-slate-600">
+                              {log.detail || '—'}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteLog(log.id)}
+                                disabled={isRowDeleting || clearingLogs}
+                                title="Delete log entry"
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-60"
+                              >
+                                {isRowDeleting ? (
+                                  <>
+                                    <span className="h-3 w-3 animate-spin rounded-full border-2 border-rose-500 border-t-transparent" />
+                                    Deleting...
+                                  </>
+                                ) : (
+                                  'Delete'
+                                )}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
         )}
       </main>
     </div>

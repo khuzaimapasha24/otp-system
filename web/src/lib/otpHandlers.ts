@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
-import { isAdminAuthenticated } from './auth';
+import { getCurrentUser } from './auth';
 import { isOriginAllowed, jsonWithCors } from './cors';
-import { addOtpLog } from './logs';
+import { addActivityLog, addOtpLog } from './logs';
 import {
   checkRateLimit,
   createVerificationToken,
@@ -39,15 +39,16 @@ export async function resolveOtpCaller(req: NextRequest): Promise<OtpCallerConte
     return { authorized: false, isAdmin: false, project: null };
   }
 
-  if (await isAdminAuthenticated()) {
+  const user = await getCurrentUser();
+  if (user) {
     return {
       authorized: true,
       isAdmin: true,
       project: {
         id: 'admin-dashboard',
-        name: 'Admin Console',
+        name: `${user.name} (Console)`,
         brandName: process.env.APP_NAME || 'Verification',
-        keyPrefix: 'admin',
+        keyPrefix: 'console',
         active: true,
         otpLength: 6,
         expiryMinutes: OTP_EXPIRY_MINUTES,
@@ -66,12 +67,22 @@ export async function resolveOtpCaller(req: NextRequest): Promise<OtpCallerConte
 export async function handleSendOtp(req: NextRequest) {
   const caller = await resolveOtpCaller(req);
   if (!caller.authorized || !caller.project) {
+    await addActivityLog({
+      category: 'OTP',
+      actor: 'Unauthorized Caller',
+      target: '/api/v1/otp/send',
+      action: 'OTP_SEND',
+      status: 'FAILED',
+      code: 'INVALID_API_KEY',
+      detail: 'Blocked request with missing or invalid API key',
+      req,
+    });
     return jsonWithCors(
       req,
       {
         ok: false,
         code: 'INVALID_API_KEY',
-        error: 'Unauthorized. Provide a valid x-api-key header or sign in as admin.',
+        error: 'Unauthorized. Provide a valid x-api-key header or sign in.',
       },
       401
     );
@@ -79,6 +90,16 @@ export async function handleSendOtp(req: NextRequest) {
 
   const project = caller.project;
   if (!caller.isAdmin && !isOriginAllowed(req, project.allowedOrigins)) {
+    await addActivityLog({
+      category: 'OTP',
+      actor: project.name,
+      target: req.headers.get('origin') || 'Unknown Origin',
+      action: 'OTP_SEND',
+      status: 'FAILED',
+      code: 'ORIGIN_NOT_ALLOWED',
+      detail: 'Request origin blocked by allowedOrigins policy',
+      req,
+    });
     return jsonWithCors(
       req,
       {
@@ -114,6 +135,16 @@ export async function handleSendOtp(req: NextRequest) {
   const purpose = normalizePurpose(body.purpose);
 
   if (!isValidPhone(phone)) {
+    await addOtpLog({
+      projectName: project.name,
+      phone: body.phone || 'invalid',
+      purpose,
+      action: 'SEND',
+      status: 'FAILED',
+      code: 'INVALID_PHONE',
+      detail: 'Invalid phone number format',
+      req,
+    });
     return jsonWithCors(
       req,
       {
@@ -136,6 +167,7 @@ export async function handleSendOtp(req: NextRequest) {
       status: 'FAILED',
       code: 'RATE_LIMITED',
       detail: limit.error,
+      req,
     });
     return jsonWithCors(
       req,
@@ -210,6 +242,7 @@ export async function handleSendOtp(req: NextRequest) {
       status: 'FAILED',
       code,
       detail: errText,
+      req,
     });
 
     return jsonWithCors(
@@ -230,6 +263,7 @@ export async function handleSendOtp(req: NextRequest) {
       status: 'SUCCESS',
       code: 'OTP_SENT',
       detail: `Expires in ${expiryMinutes}m`,
+      req,
     }),
   ]);
 
@@ -254,13 +288,23 @@ export async function handleSendOtp(req: NextRequest) {
 export async function handleVerifyOtp(req: NextRequest) {
   const caller = await resolveOtpCaller(req);
   if (!caller.authorized || !caller.project) {
+    await addActivityLog({
+      category: 'OTP',
+      actor: 'Unauthorized Caller',
+      target: '/api/v1/otp/verify',
+      action: 'OTP_VERIFY',
+      status: 'FAILED',
+      code: 'INVALID_API_KEY',
+      detail: 'Blocked verify attempt with missing or invalid API key',
+      req,
+    });
     return jsonWithCors(
       req,
       {
         ok: false,
         verified: false,
         code: 'INVALID_API_KEY',
-        error: 'Unauthorized. Provide a valid x-api-key header or sign in as admin.',
+        error: 'Unauthorized. Provide a valid x-api-key header or sign in.',
       },
       401
     );
@@ -268,6 +312,16 @@ export async function handleVerifyOtp(req: NextRequest) {
 
   const project = caller.project;
   if (!caller.isAdmin && !isOriginAllowed(req, project.allowedOrigins)) {
+    await addActivityLog({
+      category: 'OTP',
+      actor: project.name,
+      target: req.headers.get('origin') || 'Unknown Origin',
+      action: 'OTP_VERIFY',
+      status: 'FAILED',
+      code: 'ORIGIN_NOT_ALLOWED',
+      detail: 'Verify origin blocked by allowedOrigins policy',
+      req,
+    });
     return jsonWithCors(
       req,
       {
@@ -321,6 +375,7 @@ export async function handleVerifyOtp(req: NextRequest) {
       status: 'FAILED',
       code: result.code,
       detail: result.error,
+      req,
     });
 
     return jsonWithCors(
@@ -350,6 +405,7 @@ export async function handleVerifyOtp(req: NextRequest) {
     action: 'VERIFY',
     status: 'SUCCESS',
     code: 'OTP_VERIFIED',
+    req,
   });
 
   return jsonWithCors(

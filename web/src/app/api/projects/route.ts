@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { isAdminAuthenticated } from '@/lib/auth';
+import { getCurrentUser } from '@/lib/auth';
+import { addActivityLog } from '@/lib/logs';
 import { createProjectApiKey, listProjectApiKeys } from '@/lib/projects';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  if (!(await isAdminAuthenticated())) {
-    return NextResponse.json({ error: 'Admin login required.' }, { status: 401 });
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
   const projects = await listProjectApiKeys();
@@ -14,10 +16,12 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await isAdminAuthenticated())) {
-    return NextResponse.json({ error: 'Admin login required.' }, { status: 401 });
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
+  const actor = `${user.name} (${user.email})`;
   try {
     const body = await req.json();
     const origins = Array.isArray(body.allowedOrigins)
@@ -36,11 +40,30 @@ export async function POST(req: NextRequest) {
       allowedOrigins: origins,
     });
 
+    await addActivityLog({
+      category: 'API_KEY',
+      actor,
+      target: created.project.name,
+      action: 'KEY_CREATED',
+      status: 'SUCCESS',
+      code: 'KEY_CREATED',
+      detail: `${created.project.keyPrefix} · ${created.project.otpLength}-digit · ${created.project.expiryMinutes}m expiry`,
+      req,
+    });
+
     return NextResponse.json({ ok: true, ...created }, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : 'Failed to create API key.' },
-      { status: 400 }
-    );
+    const errorMsg = err instanceof Error ? err.message : 'Failed to create API key.';
+    await addActivityLog({
+      category: 'API_KEY',
+      actor,
+      target: 'New API Key',
+      action: 'KEY_CREATED',
+      status: 'FAILED',
+      code: 'KEY_CREATE_FAILED',
+      detail: errorMsg,
+      req,
+    });
+    return NextResponse.json({ ok: false, error: errorMsg }, { status: 400 });
   }
 }

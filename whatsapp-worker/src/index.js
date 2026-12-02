@@ -2,7 +2,7 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
-import { closeMongoConnection } from './mongoAuthState.js';
+import { closeDbConnection } from './postgresAuthState.js';
 import { waManager } from './whatsapp.js';
 
 const app = express();
@@ -122,7 +122,7 @@ const server = app.listen(PORT, '0.0.0.0', () => {
 async function shutdown(signal) {
   console.log(`[SERVER] Received ${signal}, shutting down gracefully...`);
   server.close(async () => {
-    await closeMongoConnection();
+    await closeDbConnection();
     process.exit(0);
   });
 }

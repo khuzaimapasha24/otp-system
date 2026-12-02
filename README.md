@@ -1,14 +1,14 @@
 # WhatsApp OTP Service
 
-A lightweight, self-hosted **WhatsApp QR-based OTP delivery and verification platform** built to run on a 100% free cloud stack (**Vercel + Render / Hugging Face Spaces + MongoDB Atlas**).
+A lightweight, self-hosted **WhatsApp QR-based OTP delivery and verification platform** built to run on a 100% free cloud stack (**Vercel + Render / Hugging Face Spaces + Neon PostgreSQL**).
 
 ## Key Features
 
-- **One-Time QR Pairing:** Link a WhatsApp device once from the dashboard; auth credentials automatically persist in MongoDB Atlas across restarts.
+- **One-Time QR Pairing:** Link a WhatsApp device once from the dashboard; auth credentials automatically persist in **Neon PostgreSQL** across restarts.
 - **Multi-Project API Keys:** Generate separate API keys (`otp_live_...`) for each website or app with custom sender names, 4- or 6-digit codes, expiry windows, CORS origins, and custom message templates.
 - **Standard Versioned REST API (`/api/v1`):** Clean JSON responses with purpose scoping (`login`, `signup`, `reset_password`), signed `verificationToken`, and machine-readable error codes.
-- **Built-in Security & Anti-Abuse:** Salted SHA-256 OTP hashing, 5-minute TTL auto-expiry, 60-second resend cooldown, daily per-number rate limits, WhatsApp registration check (`onWhatsApp`), and a paced send queue.
-- **Live Activity Logs & Drop-In SDKs:** Monitor recent delivery/verification events in real time and integrate quickly using zero-dependency SDKs (`sdk/`).
+- **Built-in Security & Anti-Abuse:** Salted SHA-256 OTP hashing, 5-minute expiry, 60-second resend cooldown, daily per-number rate limits, WhatsApp registration check (`onWhatsApp`), and a paced send queue.
+- **Full Audit Logs & Drop-In SDKs:** Track sign-ins, session durations, failed attempts, API keys, WhatsApp events, and OTP traffic with per-row and bulk delete controls, plus zero-dependency SDKs (`sdk/`).
 
 ---
 
@@ -42,16 +42,16 @@ copy .env.example .env.local
 npm install
 npm run dev
 ```
-Open `http://localhost:3000`, sign in with your `ADMIN_PASSWORD` from `web/.env.local`, scan the WhatsApp QR code, and start sending OTPs.
+Open `http://localhost:3000`, create your account via **Sign Up**, scan the WhatsApp QR code, and start sending OTPs.
 
 ---
 
-## 2. Free Production Deployment (Rs. 0 / \$0 Stack)
+## 2. Free Production Deployment (\$0 Stack)
 
-### Step 1: MongoDB Atlas (Free M0 — 512 MB)
-1. Create a free cluster at [mongodb.com/atlas](https://www.mongodb.com/atlas).
-2. Create a database user and allow network access (`0.0.0.0/0`).
-3. Copy your `MONGODB_URI` connection string.
+### Step 1: Neon PostgreSQL (Free — 0.5 GB, No Credit Card)
+1. Sign up free at [neon.tech](https://neon.tech) and click **New Project**.
+2. On the dashboard, click **Connect** and copy the **Connection string** (`postgresql://...`).
+3. That single `DATABASE_URL` works for both Render and Vercel — tables are created automatically on first run!
 
 ### Step 2: Deploy `whatsapp-worker` on Render (Free)
 1. Push this repository to GitHub.
@@ -62,8 +62,7 @@ Open `http://localhost:3000`, sign in with your `ADMIN_PASSWORD` from `web/.env.
    - **Plan:** `Free`
 3. Add environment variables:
    - `NODE_ENV` = `production`
-   - `MONGODB_URI` = *(your MongoDB Atlas URI)*
-   - `MONGODB_DB_NAME` = `otp_system`
+   - `DATABASE_URL` = *(your Neon connection string)*
    - `WORKER_SECRET` = *(a long random secret)*
 4. Copy your deployed worker URL (e.g., `https://whatsapp-otp-worker.onrender.com`).
 
@@ -79,9 +78,7 @@ Open `http://localhost:3000`, sign in with your `ADMIN_PASSWORD` from `web/.env.
 3. Add environment variables:
    - `WORKER_URL` = *(your Render worker URL)*
    - `WORKER_SECRET` = *(same secret configured on Render)*
-   - `MONGODB_URI` = *(your MongoDB Atlas URI)*
-   - `MONGODB_DB_NAME` = `otp_system`
-   - `ADMIN_PASSWORD` = *(your strong dashboard password)*
+   - `DATABASE_URL` = *(your Neon connection string)*
    - `OTP_API_KEY` = *(fallback master API key)*
    - `APP_NAME` = *(your default sender name)*
 4. Deploy and open your live Vercel URL!
@@ -90,7 +87,7 @@ Open `http://localhost:3000`, sign in with your `ADMIN_PASSWORD` from `web/.env.
 
 ## 3. Integrating External Projects
 
-1. Open the **API Keys** tab in your dashboard and create a key for your project.
+1. Open the **API Keys** tab in your dashboard and click **Create API key**.
 2. Copy the matching SDK file from `sdk/` (or use standard HTTP `fetch`/`curl`):
 
 ```bash

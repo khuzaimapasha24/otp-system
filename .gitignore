@@ -4,5 +4,6 @@ node_modules/
 .next/
 whatsapp-worker/auth_info/
 web/.local-users.json
+web/.local-logs.json
 *.log
 .DS_Store
