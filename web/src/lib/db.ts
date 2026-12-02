@@ -83,6 +83,31 @@ async function ensureSchema(pool: Pool): Promise<void> {
       value TEXT NOT NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS wa_worker_state (
+      id TEXT PRIMARY KEY,
+      status TEXT NOT NULL DEFAULT 'INITIALIZING',
+      connected BOOLEAN NOT NULL DEFAULT FALSE,
+      qr_data_url TEXT,
+      user_json JSONB,
+      storage_mode TEXT,
+      last_error TEXT,
+      queue_length INT NOT NULL DEFAULT 0,
+      heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS wa_jobs (
+      id TEXT PRIMARY KEY,
+      type TEXT NOT NULL,
+      payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      result JSONB,
+      http_status INT NOT NULL DEFAULT 200,
+      error_message TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      completed_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS idx_wa_jobs_pending ON wa_jobs (created_at) WHERE status = 'PENDING';
   `);
 }
 

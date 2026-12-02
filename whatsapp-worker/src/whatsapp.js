@@ -40,6 +40,24 @@ class WhatsAppManager {
     // Serial send queue with natural pacing to protect the WhatsApp account
     this.sendQueue = [];
     this.isProcessingQueue = false;
+    this.jidCache = new Map();
+    this.stateListeners = new Set();
+  }
+
+  onStateChange(listener) {
+    this.stateListeners.add(listener);
+    return () => this.stateListeners.delete(listener);
+  }
+
+  emitState() {
+    const snapshot = this.getStatus();
+    for (const listener of this.stateListeners) {
+      try {
+        listener(snapshot);
+      } catch {
+        // ignore listener errors
+      }
+    }
   }
 
   getStatus() {
@@ -125,6 +143,7 @@ class WhatsAppManager {
             this.lastError = `Failed to render QR code: ${err.message}`;
           }
           console.log('[WA] QR code ready for pairing.');
+          this.emitState();
         }
 
         if (connection === 'open') {
@@ -142,6 +161,7 @@ class WhatsAppManager {
             name: sock.user?.name || 'WhatsApp Device',
           };
           console.log(`[WA] Connected as +${cleanPhone} (storage: ${this.storageMode})`);
+          this.emitState();
         }
 
         if (connection === 'close') {
@@ -159,6 +179,7 @@ class WhatsAppManager {
             this.status = 'INITIALIZING';
             this.lastError = null;
             this.reconnectAttempt = 0;
+            this.emitState();
             this.scheduleReconnect(600);
             return;
           }
@@ -169,6 +190,7 @@ class WhatsAppManager {
           const isLoggedOut = statusCode === DisconnectReason.loggedOut;
           if (isLoggedOut) {
             this.lastError = 'Device was logged out. Generating a new QR code...';
+            this.emitState();
             try {
               if (this.clearAuthState) {
                 await this.clearAuthState();
@@ -180,6 +202,7 @@ class WhatsAppManager {
             this.scheduleReconnect(1500);
           } else {
             this.lastError = `Connection interrupted (${reason}). Reconnecting...`;
+            this.emitState();
             this.reconnectAttempt += 1;
             const delay = Math.min(3000 * this.reconnectAttempt, 15000);
             this.scheduleReconnect(delay);
@@ -289,21 +312,40 @@ class WhatsAppManager {
           );
         }
 
+        const t0 = Date.now();
         const jid = `${job.phone}@s.whatsapp.net`;
-        const results = await this.sock.onWhatsApp(jid);
-        const check = Array.isArray(results) ? results[0] : null;
+        const cached = this.jidCache.get(job.phone);
+        let targetJid = cached && cached.expiresAt > Date.now() ? cached.jid : null;
 
-        if (!check?.exists) {
-          throw Object.assign(
-            new Error(`The phone number +${job.phone} is not registered on WhatsApp.`),
-            { statusCode: 400 }
-          );
+        if (!targetJid) {
+          const checkPromise = this.sock.onWhatsApp(jid);
+          const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), 6000));
+          const results = await Promise.race([checkPromise, timeoutPromise]);
+
+          if (results === 'TIMEOUT') {
+            targetJid = jid;
+          } else {
+            const check = Array.isArray(results) ? results[0] : null;
+            if (!check?.exists) {
+              throw Object.assign(
+                new Error(`The phone number +${job.phone} is not registered on WhatsApp.`),
+                { statusCode: 400 }
+              );
+            }
+            targetJid = check.jid || jid;
+            this.jidCache.set(job.phone, {
+              jid: targetJid,
+              expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+            });
+          }
         }
 
-        const sent = await this.sock.sendMessage(check.jid, { text: job.message });
+        const sent = await this.sock.sendMessage(targetJid, { text: job.message });
+        const masked = `+${job.phone.slice(0, 4)}****${job.phone.slice(-3)}`;
+        console.log(`[WA] Sent message to ${masked} in ${Date.now() - t0}ms`);
         job.resolve({
           messageId: sent?.key?.id || null,
-          jid: check.jid,
+          jid: targetJid,
           phone: job.phone,
         });
       } catch (err) {

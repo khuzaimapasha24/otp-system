@@ -13,7 +13,7 @@ const LOCAL_AUTH_DIR = path.resolve(process.cwd(), 'auth_info');
 let pgPool = null;
 let tableReady = false;
 
-async function getPgPool() {
+export async function getPgPool() {
   const connectionString = process.env.DATABASE_URL?.trim();
   if (!connectionString) return null;
 

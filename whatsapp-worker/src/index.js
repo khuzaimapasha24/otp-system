@@ -2,6 +2,7 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
+import { startNeonBridge, stopNeonBridge } from './neonBridge.js';
 import { closeDbConnection } from './postgresAuthState.js';
 import { waManager } from './whatsapp.js';
 
@@ -116,11 +117,15 @@ app.post('/reconnect', requireWorkerSecret, async (_req, res) => {
 
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`[SERVER] WhatsApp Worker listening on port ${PORT}`);
+  startNeonBridge().catch((err) => {
+    console.error('[BRIDGE] Failed to start Neon bridge:', err.message);
+  });
   waManager.start();
 });
 
 async function shutdown(signal) {
   console.log(`[SERVER] Received ${signal}, shutting down gracefully...`);
+  stopNeonBridge();
   server.close(async () => {
     await closeDbConnection();
     process.exit(0);
