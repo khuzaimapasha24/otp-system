@@ -7,3 +7,6 @@ out/
 .local-users.json
 .local-logs.json
 *.log
+
+.vercel
+.env*
