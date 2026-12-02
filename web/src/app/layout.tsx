@@ -4,6 +4,11 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'WhatsApp OTP — Verification Service',
   description: 'WhatsApp QR-based OTP delivery, verification, and multi-project API gateway.',
+  icons: {
+    icon: '/favicon.png',
+    shortcut: '/favicon.png',
+    apple: '/favicon.png',
+  },
 };
 
 export default function RootLayout({

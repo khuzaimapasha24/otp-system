@@ -34,6 +34,7 @@ export async function getMongoDb(): Promise<Db | null> {
       db.collection('otp_rate_limits').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
       db.collection('otp_rate_limits').createIndex({ phone: 1, createdAt: -1 }),
       db.collection('api_keys').createIndex({ keyHash: 1 }, { unique: true }),
+      db.collection('users').createIndex({ email: 1 }, { unique: true }),
       db.collection('otp_logs').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
       db.collection('otp_logs').createIndex({ createdAt: -1 }),
     ]).catch(() => {});

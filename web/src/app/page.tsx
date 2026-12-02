@@ -39,18 +39,16 @@ interface OtpLog {
   createdAt: string;
 }
 
+interface CurrentUser {
+  id: string;
+  name: string;
+  email: string;
+}
+
 type ActiveTab = 'overview' | 'keys' | 'integrate' | 'logs';
 type ConsoleMode = 'send' | 'verify';
+type AuthMode = 'signin' | 'signup';
 type SdkLang = 'node' | 'php' | 'python' | 'flutter' | 'curl';
-
-function ShieldIcon({ className = 'h-5 w-5' }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-      <path d="m9 12 2 2 4-4" />
-    </svg>
-  );
-}
 
 function KeyIcon({ className = 'h-4 w-4' }: { className?: string }) {
   return (
@@ -130,15 +128,20 @@ function CopyIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
 export default function DashboardPage() {
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
   const [defaultAppName, setDefaultAppName] = useState('Verification');
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [consoleMode, setConsoleMode] = useState<ConsoleMode>('send');
 
-  // Sign-in state
+  // Sign-in / Sign-up state
+  const [authMode, setAuthMode] = useState<AuthMode>('signin');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
-  const [loginLoading, setLoginLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [logoutLoading, setLogoutLoading] = useState(false);
 
   // WhatsApp connection state
   const [wa, setWa] = useState<WaStatus | null>(null);
@@ -194,6 +197,7 @@ export default function DashboardPage() {
       const r = await fetch('/api/auth/me', { cache: 'no-store' });
       const data = await r.json();
       setAuthenticated(Boolean(data.authenticated));
+      setCurrentUser(data.authenticated && data.user ? data.user : null);
       if (data.authenticated) {
         if (data.appName) setDefaultAppName(data.appName);
       }
@@ -276,35 +280,54 @@ export default function DashboardPage() {
     return () => clearTimeout(t);
   }, [cooldown]);
 
-  async function handleLogin(e: FormEvent) {
+  async function handleAuthSubmit(e: FormEvent) {
     e.preventDefault();
-    setLoginError(null);
-    setLoginLoading(true);
+    setAuthError(null);
+    setAuthLoading(true);
     try {
-      const res = await fetch('/api/auth/login', {
+      const endpoint = authMode === 'signup' ? '/api/auth/signup' : '/api/auth/login';
+      const payload =
+        authMode === 'signup'
+          ? { name: fullName, email, password }
+          : { email, password };
+
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) {
-        setLoginError(data.error || 'Authentication failed.');
+        setAuthError(data.error || 'Authentication failed.');
       } else {
+        setFullName('');
+        setEmail('');
         setPassword('');
         await loadSession();
       }
     } catch {
-      setLoginError('Network error. Please try again.');
+      setAuthError('Network error. Please try again.');
     } finally {
-      setLoginLoading(false);
+      setAuthLoading(false);
     }
   }
 
   async function handleAdminLogout() {
-    await fetch('/api/auth/logout', { method: 'POST' });
-    setAuthenticated(false);
-    setWa(null);
-    setConfirmDisconnect(false);
+    if (logoutLoading) return;
+    setLogoutLoading(true);
+    try {
+      await Promise.all([
+        fetch('/api/auth/logout', { method: 'POST' }),
+        new Promise((resolve) => setTimeout(resolve, 350)),
+      ]);
+      setAuthenticated(false);
+      setCurrentUser(null);
+      setWa(null);
+      setConfirmDisconnect(false);
+      setAuthMode('signin');
+    } finally {
+      setLogoutLoading(false);
+    }
   }
 
   async function handleWaLogout() {
@@ -461,29 +484,102 @@ export default function DashboardPage() {
 
   if (!authenticated) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-gradient-to-b from-slate-50 to-slate-100 px-4">
-        <div className="w-full max-w-sm rounded-2xl border border-slate-200/90 bg-white p-8 shadow-sm">
+      <main className="flex min-h-screen items-center justify-center bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-10">
+        <div className="w-full max-w-md rounded-2xl border border-slate-200/90 bg-white p-8 shadow-sm">
           <div className="mb-6 flex flex-col items-center text-center">
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-sm">
-              <ShieldIcon className="h-6 w-6" />
-            </div>
-            <h1 className="text-xl font-semibold tracking-tight text-slate-900">WhatsApp OTP</h1>
-            <p className="mt-1 text-sm text-slate-500">Sign in to manage devices and API keys</p>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/logo.png"
+              alt="WhatsApp OTP Logo"
+              className="mb-3 h-14 w-14 rounded-2xl shadow-md shadow-emerald-600/20 ring-1 ring-emerald-600/15"
+            />
+            <h1 className="text-xl font-bold tracking-tight text-slate-900">
+              WhatsApp <span className="text-emerald-600">OTP</span>
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              {authMode === 'signin'
+                ? 'Sign in to your account to continue'
+                : 'Create your account to get started'}
+            </p>
           </div>
 
-          <form onSubmit={handleLogin} className="space-y-4">
+          {/* Mode Toggle */}
+          <div className="mb-6 grid grid-cols-2 rounded-xl bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('signin');
+                setAuthError(null);
+              }}
+              className={`rounded-lg py-2 text-xs font-semibold transition ${
+                authMode === 'signin'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('signup');
+                setAuthError(null);
+              }}
+              className={`rounded-lg py-2 text-xs font-semibold transition ${
+                authMode === 'signup'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Sign Up
+            </button>
+          </div>
+
+          <form onSubmit={handleAuthSubmit} className="space-y-4">
+            {authMode === 'signup' && (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="John Doe"
+                  required
+                  autoFocus
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                />
+              </div>
+            )}
+
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                Admin Password
+                Email Address
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                required
+                autoFocus={authMode === 'signin'}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                Password
               </label>
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter password"
+                  placeholder={authMode === 'signup' ? 'At least 6 characters' : 'Enter your password'}
+                  minLength={authMode === 'signup' ? 6 : undefined}
                   required
-                  autoFocus
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-16 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
                 />
                 <button
@@ -496,20 +592,61 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {loginError && (
+            {authError && (
               <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
-                {loginError}
+                {authError}
               </div>
             )}
 
             <button
               type="submit"
-              disabled={loginLoading}
-              className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
+              disabled={authLoading}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {loginLoading ? 'Signing in...' : 'Sign In'}
+              {authLoading && (
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+              )}
+              {authLoading
+                ? authMode === 'signup'
+                  ? 'Creating account...'
+                  : 'Signing in...'
+                : authMode === 'signup'
+                ? 'Create Account'
+                : 'Sign In'}
             </button>
           </form>
+
+          <p className="mt-5 text-center text-xs text-slate-500">
+            {authMode === 'signin' ? (
+              <>
+                Don&apos;t have an account?{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('signup');
+                    setAuthError(null);
+                  }}
+                  className="font-semibold text-emerald-700 hover:text-emerald-800"
+                >
+                  Sign up
+                </button>
+              </>
+            ) : (
+              <>
+                Already have an account?{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('signin');
+                    setAuthError(null);
+                  }}
+                  className="font-semibold text-emerald-700 hover:text-emerald-800"
+                >
+                  Sign in
+                </button>
+              </>
+            )}
+          </p>
         </div>
       </main>
     );
@@ -654,35 +791,35 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
   return (
     <div className="min-h-screen bg-slate-50">
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm">
-              <ShieldIcon className="h-5 w-5" />
+      <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 shadow-[0_1px_2px_rgba(15,23,42,0.03)] backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+          {/* Brand Logo */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('overview')}
+            className="flex shrink-0 items-center gap-2.5 text-left transition hover:opacity-90"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/logo.png"
+              alt="WhatsApp OTP Logo"
+              className="h-9 w-9 rounded-xl shadow-sm ring-1 ring-emerald-600/15"
+            />
+            <div className="leading-tight">
+              <span className="block text-[15px] font-bold tracking-tight text-slate-900">
+                WhatsApp <span className="text-emerald-600">OTP</span>
+              </span>
+              <span className="hidden text-[11px] font-medium text-slate-400 sm:block">
+                Verification Gateway
+              </span>
             </div>
-            <div>
-              <h1 className="text-base font-semibold tracking-tight text-slate-900">WhatsApp OTP</h1>
-              <p className="hidden text-xs text-slate-500 sm:block">Verification & API Gateway</p>
-            </div>
-          </div>
+          </button>
 
-          <div className="flex items-center gap-2.5">
-            <span className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium ${statusMeta.pill}`}>
-              <span className={`h-2 w-2 rounded-full ${statusMeta.dot}`} />
-              {statusMeta.label}
-            </span>
-            <button
-              onClick={handleAdminLogout}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-            >
-              Sign out
-            </button>
-          </div>
-        </div>
-
-        {/* Clean Tab Bar */}
-        <div className="mx-auto max-w-5xl px-4 sm:px-6">
-          <nav className="-mb-px flex gap-1 overflow-x-auto">
+          {/* Desktop Center Navigation Pills */}
+          <nav
+            aria-label="Primary navigation"
+            className="hidden items-center gap-1 rounded-xl bg-slate-100/90 p-1 ring-1 ring-slate-200/70 lg:flex"
+          >
             {(
               [
                 { id: 'overview', label: 'Overview', icon: QrIcon },
@@ -690,25 +827,92 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                 { id: 'integrate', label: 'Integrate', icon: CodeIcon },
                 { id: 'logs', label: 'Activity Logs', icon: ActivityIcon },
               ] as { id: ActiveTab; label: string; icon: typeof QrIcon }[]
-            ).map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                onClick={() => setActiveTab(id)}
-                className={`inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium transition ${
-                  activeTab === id
-                    ? 'border-emerald-600 text-emerald-700'
-                    : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                {label}
-              </button>
-            ))}
+            ).map(({ id, label, icon: Icon }) => {
+              const active = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  onClick={() => setActiveTab(id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/60'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-emerald-600' : 'text-slate-400'}`} />
+                  {label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right: Live Status + User Chip + Sign Out */}
+          <div className="flex shrink-0 items-center gap-2.5">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${statusMeta.pill}`}
+            >
+              <span className={`h-2 w-2 rounded-full ${statusMeta.dot}`} />
+              <span>{statusMeta.label}</span>
+            </span>
+
+            <span className="hidden h-5 w-px bg-slate-200 sm:block" />
+
+            {currentUser?.name && (
+              <div className="hidden items-center gap-2 sm:flex">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-50 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
+                  {currentUser.name.charAt(0).toUpperCase()}
+                </span>
+                <span className="max-w-[110px] truncate text-xs font-semibold text-slate-700">
+                  {currentUser.name}
+                </span>
+              </div>
+            )}
+
+            <button
+              onClick={handleAdminLogout}
+              disabled={logoutLoading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {logoutLoading && (
+                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
+              )}
+              {logoutLoading ? 'Signing out...' : 'Sign out'}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile / Tablet Navigation Bar */}
+        <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-2 sm:px-6 lg:hidden">
+          <nav className="mx-auto flex max-w-6xl gap-1 overflow-x-auto">
+            {(
+              [
+                { id: 'overview', label: 'Overview', icon: QrIcon },
+                { id: 'keys', label: 'API Keys', icon: KeyIcon },
+                { id: 'integrate', label: 'Integrate', icon: CodeIcon },
+                { id: 'logs', label: 'Activity Logs', icon: ActivityIcon },
+              ] as { id: ActiveTab; label: string; icon: typeof QrIcon }[]
+            ).map(({ id, label, icon: Icon }) => {
+              const active = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  onClick={() => setActiveTab(id)}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-emerald-600' : 'text-slate-400'}`} />
+                  {label}
+                </button>
+              );
+            })}
           </nav>
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         {/* TAB 1: OVERVIEW (WHATSAPP + OTP CONSOLE) */}
         {activeTab === 'overview' && (
           <div className="grid gap-6 lg:grid-cols-12">

@@ -1,16 +1,15 @@
 import { NextResponse } from 'next/server';
-import { isAdminAuthenticated } from '@/lib/auth';
-import { isMongoConfigured } from '@/lib/mongodb';
+import { getCurrentUser } from '@/lib/auth';
 
 export async function GET() {
-  const authenticated = await isAdminAuthenticated();
-  if (!authenticated) {
-    return NextResponse.json({ authenticated: false });
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json({ authenticated: false, user: null });
   }
 
   return NextResponse.json({
     authenticated: true,
-    mongoConfigured: isMongoConfigured(),
+    user,
     appName: process.env.APP_NAME || 'Verification',
   });
 }

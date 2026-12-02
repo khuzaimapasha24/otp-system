@@ -2,7 +2,15 @@ import crypto from 'node:crypto';
 import { cookies } from 'next/headers';
 import { NextRequest } from 'next/server';
 
-export const ADMIN_COOKIE_NAME = 'otp_admin_session';
+export const SESSION_COOKIE_NAME = 'otp_user_session';
+// Keep alias for backward compatibility
+export const ADMIN_COOKIE_NAME = SESSION_COOKIE_NAME;
+
+export interface SessionUser {
+  id: string;
+  name: string;
+  email: string;
+}
 
 function safeCompare(a: string, b: string): boolean {
   const bufA = Buffer.from(a);
@@ -11,56 +19,76 @@ function safeCompare(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function getAdminPassword(): string {
-  return (process.env.ADMIN_PASSWORD || 'admin1234').trim();
-}
-
 function getSigningSecret(): string {
   return (
     process.env.WORKER_SECRET?.trim() ||
     process.env.OTP_API_KEY?.trim() ||
-    getAdminPassword()
+    process.env.ADMIN_PASSWORD?.trim() ||
+    'whatsapp-otp-session-secret'
   );
 }
 
-export function createAdminToken(): string {
-  const payload = `admin:${Date.now()}`;
+export function createSessionToken(user: SessionUser): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      iat: Date.now(),
+    })
+  ).toString('base64url');
+
   const sig = crypto
     .createHmac('sha256', getSigningSecret())
     .update(payload)
-    .digest('hex');
+    .digest('base64url');
+
   return `${payload}.${sig}`;
 }
 
-export function verifyAdminToken(token: string | undefined): boolean {
-  if (!token) return false;
+export function verifySessionToken(token: string | undefined): SessionUser | null {
+  if (!token) return null;
   const parts = token.split('.');
-  if (parts.length !== 2) return false;
+  if (parts.length !== 2) return null;
   const [payload, sig] = parts;
-  if (!payload.startsWith('admin:')) return false;
 
   const expectedSig = crypto
     .createHmac('sha256', getSigningSecret())
     .update(payload)
-    .digest('hex');
+    .digest('base64url');
 
-  if (!safeCompare(sig, expectedSig)) return false;
+  if (!safeCompare(sig, expectedSig)) return null;
 
-  const issuedAt = Number(payload.split(':')[1]);
-  if (!Number.isFinite(issuedAt)) return false;
-  // Session valid for 7 days
-  const maxAgeMs = 7 * 24 * 60 * 60 * 1000;
-  return Date.now() - issuedAt < maxAgeMs;
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      id?: string;
+      name?: string;
+      email?: string;
+      iat?: number;
+    };
+    if (!decoded.id || !decoded.email || !decoded.iat) return null;
+    const maxAgeMs = 7 * 24 * 60 * 60 * 1000;
+    if (Date.now() - decoded.iat > maxAgeMs) return null;
+
+    return {
+      id: decoded.id,
+      name: decoded.name || decoded.email.split('@')[0],
+      email: decoded.email,
+    };
+  } catch {
+    return null;
+  }
 }
 
-export function verifyAdminPassword(password: string): boolean {
-  return safeCompare(password.trim(), getAdminPassword());
+export async function getCurrentUser(): Promise<SessionUser | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  return verifySessionToken(token);
 }
 
 export async function isAdminAuthenticated(): Promise<boolean> {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
-  return verifyAdminToken(token);
+  const user = await getCurrentUser();
+  return user !== null;
 }
 
 export function hasValidApiKey(req: NextRequest): boolean {

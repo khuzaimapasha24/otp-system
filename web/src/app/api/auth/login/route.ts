@@ -1,25 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
-import {
-  ADMIN_COOKIE_NAME,
-  createAdminToken,
-  verifyAdminPassword,
-} from '@/lib/auth';
+import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
+import { authenticateUser } from '@/lib/users';
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const password = String(body?.password || '');
+    const result = await authenticateUser({
+      email: String(body?.email || ''),
+      password: String(body?.password || ''),
+    });
 
-    if (!verifyAdminPassword(password)) {
+    if (!result.ok) {
       return NextResponse.json(
-        { ok: false, error: 'Incorrect password.' },
+        { ok: false, error: result.error },
         { status: 401 }
       );
     }
 
-    const token = createAdminToken();
-    const res = NextResponse.json({ ok: true });
-    res.cookies.set(ADMIN_COOKIE_NAME, token, {
+    const token = createSessionToken(result.user);
+    const res = NextResponse.json({ ok: true, user: result.user });
+    res.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: 'lax',
       secure: process.env.NODE_ENV === 'production',

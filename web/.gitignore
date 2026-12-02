@@ -4,4 +4,5 @@ out/
 .env
 .env.local
 .env.*.local
+.local-users.json
 *.log
