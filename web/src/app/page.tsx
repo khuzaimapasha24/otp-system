@@ -129,7 +129,58 @@ function CopyIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
   );
 }
 
+function SunIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2" />
+      <path d="M12 20v2" />
+      <path d="m4.93 4.93 1.41 1.41" />
+      <path d="m17.66 17.66 1.41 1.41" />
+      <path d="M2 12h2" />
+      <path d="M20 12h2" />
+      <path d="m6.34 17.66-1.41 1.41" />
+      <path d="m19.07 4.93-1.41 1.41" />
+    </svg>
+  );
+}
+
+function MoonIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+    </svg>
+  );
+}
+
+function ThemeToggleButton({
+  theme,
+  onToggle,
+}: {
+  theme: 'light' | 'dark';
+  onToggle: () => void;
+}) {
+  const isDark = theme === 'dark';
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+      title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-700 dark:hover:text-white"
+    >
+      {isDark ? (
+        <SunIcon className="h-3.5 w-3.5 text-amber-400" />
+      ) : (
+        <MoonIcon className="h-3.5 w-3.5 text-slate-600" />
+      )}
+      <span className="hidden sm:inline">{isDark ? 'Light' : 'Dark'}</span>
+    </button>
+  );
+}
+
 export default function DashboardPage() {
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
@@ -214,7 +265,25 @@ export default function DashboardPage() {
   useEffect(() => {
     if (typeof window !== 'undefined') {
       setOrigin(window.location.origin);
+      const isDark = document.documentElement.classList.contains('dark');
+      setTheme(isDark ? 'dark' : 'light');
     }
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      if (typeof document !== 'undefined') {
+        document.documentElement.classList.toggle('dark', next === 'dark');
+        document.documentElement.style.colorScheme = next;
+      }
+      try {
+        localStorage.setItem('otp-theme', next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
   }, []);
 
   const loadSession = useCallback(async () => {
@@ -597,7 +666,7 @@ export default function DashboardPage() {
 
   if (!authChecked) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-50">
+      <main className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-950">
         <div className="h-7 w-7 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent" />
       </main>
     );
@@ -605,8 +674,11 @@ export default function DashboardPage() {
 
   if (!authenticated) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-10">
-        <div className="w-full max-w-md rounded-2xl border border-slate-200/90 bg-white p-8 shadow-sm">
+      <main className="relative flex min-h-screen items-center justify-center bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-10 dark:from-slate-950 dark:to-slate-900">
+        <div className="absolute right-4 top-4 sm:right-6 sm:top-6">
+          <ThemeToggleButton theme={theme} onToggle={toggleTheme} />
+        </div>
+        <div className="w-full max-w-md rounded-2xl border border-slate-200/90 bg-white p-8 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div className="mb-6 flex flex-col items-center text-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
@@ -614,10 +686,10 @@ export default function DashboardPage() {
               alt="WhatsApp OTP Logo"
               className="mb-3 h-14 w-14 rounded-2xl shadow-md shadow-emerald-600/20 ring-1 ring-emerald-600/15"
             />
-            <h1 className="text-xl font-bold tracking-tight text-slate-900">
-              WhatsApp <span className="text-emerald-600">OTP</span>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+              WhatsApp <span className="text-emerald-600 dark:text-emerald-400">OTP</span>
             </h1>
-            <p className="mt-1 text-sm text-slate-500">
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
               {authMode === 'signin'
                 ? 'Sign in to your account to continue'
                 : 'Create your account to get started'}
@@ -625,7 +697,7 @@ export default function DashboardPage() {
           </div>
 
           {/* Mode Toggle */}
-          <div className="mb-6 grid grid-cols-2 rounded-xl bg-slate-100 p-1">
+          <div className="mb-6 grid grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
             <button
               type="button"
               onClick={() => {
@@ -634,8 +706,8 @@ export default function DashboardPage() {
               }}
               className={`rounded-lg py-2 text-xs font-semibold transition ${
                 authMode === 'signin'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800'
+                  ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-slate-100'
+                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               Sign In
@@ -648,8 +720,8 @@ export default function DashboardPage() {
               }}
               className={`rounded-lg py-2 text-xs font-semibold transition ${
                 authMode === 'signup'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800'
+                  ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-slate-100'
+                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               Sign Up
@@ -659,7 +731,7 @@ export default function DashboardPage() {
           <form onSubmit={handleAuthSubmit} className="space-y-4">
             {authMode === 'signup' && (
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
                   Full Name
                 </label>
                 <input
@@ -669,13 +741,13 @@ export default function DashboardPage() {
                   placeholder="John Doe"
                   required
                   autoFocus
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500"
                 />
               </div>
             )}
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-700">
+              <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
                 Email Address
               </label>
               <input
@@ -685,12 +757,12 @@ export default function DashboardPage() {
                 placeholder="you@example.com"
                 required
                 autoFocus={authMode === 'signin'}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-700">
+              <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
                 Password
               </label>
               <div className="relative">
@@ -701,12 +773,12 @@ export default function DashboardPage() {
                   placeholder={authMode === 'signup' ? 'At least 6 characters' : 'Enter your password'}
                   minLength={authMode === 'signup' ? 6 : undefined}
                   required
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-16 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-16 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-500 hover:text-slate-800"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                 >
                   {showPassword ? 'Hide' : 'Show'}
                 </button>
@@ -714,7 +786,7 @@ export default function DashboardPage() {
             </div>
 
             {authError && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-300">
                 {authError}
               </div>
             )}
@@ -737,7 +809,7 @@ export default function DashboardPage() {
             </button>
           </form>
 
-          <p className="mt-5 text-center text-xs text-slate-500">
+          <p className="mt-5 text-center text-xs text-slate-500 dark:text-slate-400">
             {authMode === 'signin' ? (
               <>
                 Don&apos;t have an account?{' '}
@@ -747,7 +819,7 @@ export default function DashboardPage() {
                     setAuthMode('signup');
                     setAuthError(null);
                   }}
-                  className="font-semibold text-emerald-700 hover:text-emerald-800"
+                  className="font-semibold text-emerald-700 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300"
                 >
                   Sign up
                 </button>
@@ -761,7 +833,7 @@ export default function DashboardPage() {
                     setAuthMode('signin');
                     setAuthError(null);
                   }}
-                  className="font-semibold text-emerald-700 hover:text-emerald-800"
+                  className="font-semibold text-emerald-700 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300"
                 >
                   Sign in
                 </button>
@@ -885,34 +957,34 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
       case 'CONNECTED':
         return {
           label: 'Connected',
-          pill: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          pill: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/70',
           dot: 'bg-emerald-500',
         };
       case 'WAITING_QR':
         return {
           label: 'Scan QR Code',
-          pill: 'bg-amber-50 text-amber-700 border-amber-200',
+          pill: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/70',
           dot: 'bg-amber-500 animate-pulse',
         };
       case 'INITIALIZING':
         return {
           label: 'Connecting',
-          pill: 'bg-sky-50 text-sky-700 border-sky-200',
+          pill: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/70',
           dot: 'bg-sky-500 animate-pulse',
         };
       default:
         return {
           label: wa?.status === 'WORKER_OFFLINE' ? 'Worker Offline' : 'Disconnected',
-          pill: 'bg-rose-50 text-rose-700 border-rose-200',
+          pill: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/70',
           dot: 'bg-rose-500',
         };
     }
   })();
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-slate-50 transition-colors dark:bg-slate-950">
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 shadow-[0_1px_2px_rgba(15,23,42,0.03)] backdrop-blur-md">
+      <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 shadow-[0_1px_2px_rgba(15,23,42,0.03)] backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/90">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
           {/* Brand Logo */}
           <button
@@ -927,10 +999,10 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
               className="h-9 w-9 rounded-xl shadow-sm ring-1 ring-emerald-600/15"
             />
             <div className="leading-tight">
-              <span className="block text-[15px] font-bold tracking-tight text-slate-900">
-                WhatsApp <span className="text-emerald-600">OTP</span>
+              <span className="block text-[15px] font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                WhatsApp <span className="text-emerald-600 dark:text-emerald-400">OTP</span>
               </span>
-              <span className="hidden text-[11px] font-medium text-slate-400 sm:block">
+              <span className="hidden text-[11px] font-medium text-slate-400 sm:block dark:text-slate-500">
                 Verification Gateway
               </span>
             </div>
@@ -939,7 +1011,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
           {/* Desktop Center Navigation Pills */}
           <nav
             aria-label="Primary navigation"
-            className="hidden items-center gap-1 rounded-xl bg-slate-100/90 p-1 ring-1 ring-slate-200/70 lg:flex"
+            className="hidden items-center gap-1 rounded-xl bg-slate-100/90 p-1 ring-1 ring-slate-200/70 lg:flex dark:bg-slate-800/90 dark:ring-slate-700/70"
           >
             {(
               [
@@ -956,19 +1028,19 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                   onClick={() => setActiveTab(id)}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                     active
-                      ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/60'
-                      : 'text-slate-500 hover:text-slate-900'
+                      ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/60 dark:bg-slate-900 dark:text-slate-100 dark:ring-slate-700'
+                      : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
                   }`}
                 >
-                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-emerald-600' : 'text-slate-400'}`} />
+                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'}`} />
                   {label}
                 </button>
               );
             })}
           </nav>
 
-          {/* Right: Live Status + User Chip + Sign Out */}
-          <div className="flex shrink-0 items-center gap-2.5">
+          {/* Right: Live Status + Theme Toggle + User Chip + Sign Out */}
+          <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${statusMeta.pill}`}
             >
@@ -976,14 +1048,16 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
               <span>{statusMeta.label}</span>
             </span>
 
-            <span className="hidden h-5 w-px bg-slate-200 sm:block" />
+            <ThemeToggleButton theme={theme} onToggle={toggleTheme} />
+
+            <span className="hidden h-5 w-px bg-slate-200 sm:block dark:bg-slate-700" />
 
             {currentUser?.name && (
               <div className="hidden items-center gap-2 sm:flex">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-50 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-50 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-950/70 dark:text-emerald-300 dark:ring-emerald-800/70">
                   {currentUser.name.charAt(0).toUpperCase()}
                 </span>
-                <span className="max-w-[110px] truncate text-xs font-semibold text-slate-700">
+                <span className="max-w-[110px] truncate text-xs font-semibold text-slate-700 dark:text-slate-200">
                   {currentUser.name}
                 </span>
               </div>
@@ -992,7 +1066,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
             <button
               onClick={handleAdminLogout}
               disabled={logoutLoading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-700 dark:hover:text-white"
             >
               {logoutLoading && (
                 <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
@@ -1003,7 +1077,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
         </div>
 
         {/* Mobile / Tablet Navigation Bar */}
-        <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-2 sm:px-6 lg:hidden">
+        <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-2 sm:px-6 lg:hidden dark:border-slate-800 dark:bg-slate-900/70">
           <nav className="mx-auto flex max-w-6xl gap-1 overflow-x-auto">
             {(
               [
@@ -1020,11 +1094,11 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                   onClick={() => setActiveTab(id)}
                   className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                     active
-                      ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200'
-                      : 'text-slate-500 hover:text-slate-900'
+                      ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700'
+                      : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
                   }`}
                 >
-                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-emerald-600' : 'text-slate-400'}`} />
+                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'}`} />
                   {label}
                 </button>
               );
@@ -1038,38 +1112,38 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
         {activeTab === 'overview' && (
           <div className="grid gap-6 lg:grid-cols-12">
             {/* Left: WhatsApp Device Card */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-5">
+            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="mb-5 flex items-center justify-between">
                 <div>
-                  <h2 className="text-base font-semibold text-slate-900">WhatsApp Device</h2>
-                  <p className="text-xs text-slate-500">Link once to enable automated OTP delivery</p>
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">WhatsApp Device</h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Link once to enable automated OTP delivery</p>
                 </div>
                 <button
                   type="button"
                   onClick={handleManualWaRefresh}
                   disabled={waRefreshing}
                   title="Refresh status"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
                 >
-                  <RefreshIcon className={`h-3.5 w-3.5 ${waRefreshing ? 'animate-spin text-emerald-600' : ''}`} />
+                  <RefreshIcon className={`h-3.5 w-3.5 ${waRefreshing ? 'animate-spin text-emerald-600 dark:text-emerald-400' : ''}`} />
                   {waRefreshing ? 'Refreshing...' : 'Refresh'}
                 </button>
               </div>
 
               {wa?.connected && wa.user ? (
                 <div className="space-y-5">
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-5 text-center">
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-5 text-center dark:border-emerald-800/70 dark:bg-emerald-950/40">
                     <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-600 text-white">
                       <CheckCircleIcon className="h-6 w-6" />
                     </div>
-                    <p className="text-xs font-medium uppercase tracking-wider text-emerald-700">
+                    <p className="text-xs font-medium uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                       Active Session
                     </p>
-                    <p className="mt-1 text-xl font-bold tracking-tight text-slate-900">
+                    <p className="mt-1 text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
                       +{wa.user.phone}
                     </p>
                     {wa.user.name && (
-                      <p className="mt-0.5 text-xs text-slate-600">{wa.user.name}</p>
+                      <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">{wa.user.name}</p>
                     )}
                   </div>
 
@@ -1077,18 +1151,18 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                     <button
                       onClick={() => setConfirmDisconnect(true)}
                       disabled={waActionLoading}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-rose-800/70 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
                     >
                       Disconnect Device
                     </button>
                   ) : (
-                    <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-2.5">
-                      <span className="flex-1 pl-1 text-xs font-medium text-rose-800">
+                    <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-2.5 dark:border-rose-900/70 dark:bg-rose-950/50">
+                      <span className="flex-1 pl-1 text-xs font-medium text-rose-800 dark:text-rose-300">
                         Unlink this WhatsApp?
                       </span>
                       <button
                         onClick={() => setConfirmDisconnect(false)}
-                        className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                        className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                       >
                         Cancel
                       </button>
@@ -1104,7 +1178,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                 </div>
               ) : wa?.status === 'WAITING_QR' && wa.qrDataUrl ? (
                 <div className="space-y-4">
-                  <div className="flex justify-center rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                  <div className="flex justify-center rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={wa.qrDataUrl}
@@ -1112,36 +1186,36 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                       className="h-56 w-56 rounded-xl bg-white p-2 shadow-sm"
                     />
                   </div>
-                  <ol className="space-y-1.5 rounded-xl bg-slate-50 p-4 text-xs text-slate-600">
+                  <ol className="space-y-1.5 rounded-xl bg-slate-50 p-4 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
                     <li className="flex gap-2">
-                      <span className="font-semibold text-emerald-700">1.</span>
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-400">1.</span>
                       <span>Open <strong>WhatsApp</strong> on your phone.</span>
                     </li>
                     <li className="flex gap-2">
-                      <span className="font-semibold text-emerald-700">2.</span>
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-400">2.</span>
                       <span>Go to <strong>Linked Devices → Link a Device</strong>.</span>
                     </li>
                     <li className="flex gap-2">
-                      <span className="font-semibold text-emerald-700">3.</span>
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-400">3.</span>
                       <span>Scan this code. It refreshes automatically.</span>
                     </li>
                   </ol>
                 </div>
               ) : (
-                <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50 px-6 py-10 text-center">
+                <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50 px-6 py-10 text-center dark:border-slate-800 dark:bg-slate-800/50">
                   <div className="mb-3 h-8 w-8 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent" />
-                  <p className="text-sm font-semibold text-slate-800">
+                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
                     {wa?.status === 'WORKER_OFFLINE'
                       ? 'WhatsApp Worker Offline'
                       : 'Preparing QR Code...'}
                   </p>
                   {wa?.lastError && (
-                    <p className="mt-2 max-w-xs text-xs text-rose-600">{wa.lastError}</p>
+                    <p className="mt-2 max-w-xs text-xs text-rose-600 dark:text-rose-400">{wa.lastError}</p>
                   )}
                   <button
                     onClick={handleWaReconnect}
                     disabled={waActionLoading}
-                    className="mt-4 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                    className="mt-4 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     {waActionLoading ? 'Reconnecting...' : 'Retry Connection'}
                   </button>
@@ -1150,22 +1224,22 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
             </section>
 
             {/* Right: Unified Send & Verify OTP Console */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-7">
+            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-7 dark:border-slate-800 dark:bg-slate-900">
               <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-base font-semibold text-slate-900">OTP Console</h2>
-                  <p className="text-xs text-slate-500">Send and verify live WhatsApp verification codes</p>
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">OTP Console</h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Send and verify live WhatsApp verification codes</p>
                 </div>
 
                 {/* Segmented Toggle */}
-                <div className="inline-flex rounded-xl bg-slate-100 p-1">
+                <div className="inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
                   <button
                     type="button"
                     onClick={() => setConsoleMode('send')}
                     className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
                       consoleMode === 'send'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-500 hover:text-slate-800'
+                        ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-slate-100'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                     }`}
                   >
                     Send OTP
@@ -1175,8 +1249,8 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                     onClick={() => setConsoleMode('verify')}
                     className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
                       consoleMode === 'verify'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-500 hover:text-slate-800'
+                        ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-slate-100'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                     }`}
                   >
                     Verify OTP
@@ -1187,7 +1261,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
               {consoleMode === 'send' ? (
                 <form onSubmit={handleSendOtp} className="space-y-4">
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                    <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
                       Recipient WhatsApp Number
                     </label>
                     <input
@@ -1196,19 +1270,19 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="Enter phone number (with country code)"
                       required
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500"
                     />
                   </div>
 
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                      <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
                         Purpose
                       </label>
                       <select
                         value={purpose}
                         onChange={(e) => setPurpose(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-emerald-500"
                       >
                         <option value="login">Login</option>
                         <option value="signup">Sign Up</option>
@@ -1217,7 +1291,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                      <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
                         Sender Name (Optional)
                       </label>
                       <input
@@ -1225,7 +1299,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                         value={appName}
                         onChange={(e) => setAppName(e.target.value)}
                         placeholder={defaultAppName}
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500"
                       />
                     </div>
                   </div>
@@ -1234,8 +1308,8 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                     <div
                       className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-xs font-medium ${
                         sendNotice.type === 'success'
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                          : 'border-rose-200 bg-rose-50 text-rose-700'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-300'
                       }`}
                     >
                       <span>{sendNotice.text}</span>
@@ -1254,7 +1328,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                   <button
                     type="submit"
                     disabled={sendLoading || cooldown > 0 || !wa?.connected}
-                    className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+                    className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
                   >
                     {sendLoading
                       ? 'Sending OTP...'
@@ -1269,7 +1343,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                 <form onSubmit={handleVerifyOtp} className="space-y-4">
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                      <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
                         Phone Number
                       </label>
                       <input
@@ -1278,17 +1352,17 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                         onChange={(e) => setVerifyPhone(e.target.value)}
                         placeholder="Enter phone number"
                         required
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500"
                       />
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                      <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
                         Purpose
                       </label>
                       <select
                         value={verifyPurpose}
                         onChange={(e) => setVerifyPurpose(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-emerald-500"
                       >
                         <option value="login">Login</option>
                         <option value="signup">Sign Up</option>
@@ -1299,7 +1373,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                    <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
                       Verification Code
                     </label>
                     <input
@@ -1310,7 +1384,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                       onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
                       placeholder="Enter 6-digit code"
                       required
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-3 text-center font-mono text-lg font-semibold tracking-[0.35em] text-slate-900 outline-none placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-3 text-center font-mono text-lg font-semibold tracking-[0.35em] text-slate-900 outline-none placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500"
                     />
                   </div>
 
@@ -1318,8 +1392,8 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                     <div
                       className={`rounded-xl border px-3.5 py-3 text-xs font-medium ${
                         verifyNotice.type === 'success'
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                          : 'border-rose-200 bg-rose-50 text-rose-700'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-300'
                       }`}
                     >
                       {verifyNotice.text}
@@ -1329,7 +1403,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                   <button
                     type="submit"
                     disabled={verifyLoading}
-                    className="w-full rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-50"
+                    className="w-full rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
                   >
                     {verifyLoading ? 'Verifying...' : 'Verify Code'}
                   </button>
@@ -1337,18 +1411,18 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
               )}
 
               {/* Quick Info Strip */}
-              <div className="mt-6 grid grid-cols-3 gap-3 border-t border-slate-100 pt-5 text-center">
-                <div className="rounded-xl bg-slate-50 px-3 py-2.5">
-                  <p className="text-[11px] text-slate-500">Code Expiry</p>
-                  <p className="mt-0.5 text-sm font-semibold text-slate-900">5 mins</p>
+              <div className="mt-6 grid grid-cols-3 gap-3 border-t border-slate-100 pt-5 text-center dark:border-slate-800">
+                <div className="rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Code Expiry</p>
+                  <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-slate-100">5 mins</p>
                 </div>
-                <div className="rounded-xl bg-slate-50 px-3 py-2.5">
-                  <p className="text-[11px] text-slate-500">Resend Cooldown</p>
-                  <p className="mt-0.5 text-sm font-semibold text-slate-900">60 sec</p>
+                <div className="rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Resend Cooldown</p>
+                  <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-slate-100">60 sec</p>
                 </div>
-                <div className="rounded-xl bg-slate-50 px-3 py-2.5">
-                  <p className="text-[11px] text-slate-500">Security</p>
-                  <p className="mt-0.5 text-sm font-semibold text-slate-900">SHA-256</p>
+                <div className="rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Security</p>
+                  <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-slate-100">SHA-256</p>
                 </div>
               </div>
             </section>
@@ -1361,8 +1435,8 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
             {/* Page Header */}
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h2 className="text-2xl font-bold tracking-tight text-slate-900">API Keys</h2>
-                <p className="mt-1 text-sm text-slate-500">
+                <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">API Keys</h2>
+                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
                   Create and manage API keys to authenticate your applications with WhatsApp OTP.
                 </p>
               </div>
@@ -1373,9 +1447,9 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                   onClick={fetchProjects}
                   disabled={projectsLoading}
                   title="Refresh keys"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white"
                 >
-                  <RefreshIcon className={`h-3.5 w-3.5 ${projectsLoading ? 'animate-spin text-emerald-600' : ''}`} />
+                  <RefreshIcon className={`h-3.5 w-3.5 ${projectsLoading ? 'animate-spin text-emerald-600 dark:text-emerald-400' : ''}`} />
                   {projectsLoading ? 'Refreshing...' : 'Refresh'}
                 </button>
                 <button
@@ -1393,14 +1467,14 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
             </div>
 
             {/* Full-Width Keys Table Card */}
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
               {projects.length === 0 ? (
                 <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-                  <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/70">
+                  <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/70 dark:bg-emerald-950/60 dark:text-emerald-400 dark:ring-emerald-800/70">
                     <KeyIcon className="h-6 w-6" />
                   </div>
-                  <h3 className="text-base font-semibold text-slate-900">No API keys yet</h3>
-                  <p className="mt-1 max-w-sm text-sm text-slate-500">
+                  <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">No API keys yet</h3>
+                  <p className="mt-1 max-w-sm text-sm text-slate-500 dark:text-slate-400">
                     Create your first API key to start sending and verifying WhatsApp OTPs from any website or mobile app.
                   </p>
                   <button
@@ -1419,7 +1493,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-sm">
                     <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
+                      <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">
                         <th className="px-5 py-3.5">Key</th>
                         <th className="px-5 py-3.5">Project</th>
                         <th className="px-5 py-3.5">Configuration</th>
@@ -1428,7 +1502,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                         <th className="px-5 py-3.5 text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {projects.map((p) => {
                         const rawSessionKey = sessionKeys[p.id];
                         const isDeleting = deletingId === p.id;
@@ -1436,11 +1510,15 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                         return (
                           <tr
                             key={p.id}
-                            className={`transition ${isDeleting ? 'bg-rose-50/40 opacity-60' : 'hover:bg-slate-50/70'}`}
+                            className={`transition ${
+                              isDeleting
+                                ? 'bg-rose-50/40 opacity-60 dark:bg-rose-950/30'
+                                : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                            }`}
                           >
                             <td className="whitespace-nowrap px-5 py-4">
                               <div className="flex items-center gap-2">
-                                <code className="rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-xs text-slate-700">
+                                <code className="rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                                   {p.keyPrefix}
                                 </code>
                                 {rawSessionKey && (
@@ -1448,7 +1526,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                                     type="button"
                                     onClick={() => copyText(`row-${p.id}`, rawSessionKey)}
                                     title="Copy full API key"
-                                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:border-emerald-300 hover:text-emerald-700"
+                                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:border-emerald-300 hover:text-emerald-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-emerald-600 dark:hover:text-emerald-400"
                                   >
                                     <CopyIcon className="h-3 w-3" />
                                     {copied === `row-${p.id}` ? 'Copied' : 'Copy'}
@@ -1457,20 +1535,20 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                               </div>
                             </td>
                             <td className="px-5 py-4">
-                              <p className="font-semibold text-slate-900">{p.name}</p>
-                              <p className="text-xs text-slate-500">Sender: {p.brandName}</p>
+                              <p className="font-semibold text-slate-900 dark:text-slate-100">{p.name}</p>
+                              <p className="text-xs text-slate-500 dark:text-slate-400">Sender: {p.brandName}</p>
                             </td>
                             <td className="whitespace-nowrap px-5 py-4">
-                              <div className="flex items-center gap-1.5 text-xs text-slate-600">
-                                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium">
+                              <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+                                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium dark:bg-slate-800">
                                   {p.otpLength} digits
                                 </span>
-                                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium">
+                                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium dark:bg-slate-800">
                                   {p.expiryMinutes}m expiry
                                 </span>
                               </div>
                             </td>
-                            <td className="whitespace-nowrap px-5 py-4 text-xs text-slate-500">
+                            <td className="whitespace-nowrap px-5 py-4 text-xs text-slate-500 dark:text-slate-400">
                               {new Date(p.createdAt).toLocaleDateString('en-US', {
                                 month: 'short',
                                 day: 'numeric',
@@ -1482,8 +1560,8 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                                 <span
                                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                                     p.active
-                                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80'
-                                      : 'bg-slate-100 text-slate-500 ring-1 ring-slate-200'
+                                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/70'
+                                      : 'bg-slate-100 text-slate-500 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:ring-slate-700'
                                   }`}
                                 >
                                   <span
@@ -1493,7 +1571,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                                   />
                                   {p.active ? 'Active' : 'Paused'}
                                 </span>
-                                <span className="text-xs font-medium text-slate-500">
+                                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                                   {p.usageCount} sent
                                 </span>
                               </div>
@@ -1503,16 +1581,16 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                                 <button
                                   type="button"
                                   onClick={() => setQuickstartProject(p)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-700"
                                 >
-                                  <CodeIcon className="h-3.5 w-3.5 text-slate-500" />
+                                  <CodeIcon className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
                                   Quickstart
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleToggleProject(p)}
                                   disabled={isToggling || isDeleting}
-                                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                                 >
                                   {isToggling && (
                                     <span className="h-3 w-3 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
@@ -1533,7 +1611,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                                     <button
                                       type="button"
                                       onClick={() => setConfirmDeleteId(null)}
-                                      className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                                      className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                                     >
                                       Cancel
                                     </button>
@@ -1550,7 +1628,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                                     type="button"
                                     disabled={isToggling}
                                     onClick={() => setConfirmDeleteId(p.id)}
-                                    className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-60"
+                                    className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-60 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-300 dark:hover:bg-rose-900/60"
                                   >
                                     Delete
                                   </button>
@@ -1567,8 +1645,8 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
             </div>
 
             {/* Subtle Security Footer Note */}
-            <div className="flex items-start gap-3 rounded-xl border border-slate-200/80 bg-white px-4 py-3 text-xs text-slate-600">
-              <KeyIcon className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+            <div className="flex items-start gap-3 rounded-xl border border-slate-200/80 bg-white px-4 py-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+              <KeyIcon className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <p>
                 Keep your API keys secure. Store them in server-side environment variables and never expose them in browser code or public Git repositories.
               </p>
@@ -1577,22 +1655,22 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
             {/* CREATE API KEY MODAL (Google AI Studio 2-Step Experience) */}
             {createKeyModalOpen && (
               <div
-                className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]"
+                className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px] dark:bg-black/70"
                 onClick={(e) => {
                   if (e.target === e.currentTarget) closeCreateKeyModal();
                 }}
               >
-                <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+                <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
                   {!newlyCreatedKey ? (
                     <>
-                      <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+                      <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 dark:border-slate-800">
                         <div className="flex items-center gap-2.5">
-                          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
                             <KeyIcon className="h-4 w-4" />
                           </div>
                           <div>
-                            <h3 className="text-base font-semibold text-slate-900">Create API key</h3>
-                            <p className="text-xs text-slate-500">
+                            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">Create API key</h3>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
                               Generate a key for an external project
                             </p>
                           </div>
@@ -1600,7 +1678,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                         <button
                           type="button"
                           onClick={closeCreateKeyModal}
-                          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                         >
                           <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <path d="M18 6 6 18" />
@@ -1611,7 +1689,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
 
                       <form onSubmit={handleCreateProject} className="space-y-4 p-6">
                         <div>
-                          <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                          <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
                             Name your key *
                           </label>
                           <input
@@ -1621,12 +1699,12 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                             placeholder="e.g., Online Store"
                             required
                             autoFocus
-                            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500"
                           />
                         </div>
 
                         <div>
-                          <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                          <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
                             WhatsApp Sender Name
                           </label>
                           <input
@@ -1634,7 +1712,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                             value={projBrand}
                             onChange={(e) => setProjBrand(e.target.value)}
                             placeholder="Shown at the top of WhatsApp OTP messages"
-                            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500"
                           />
                         </div>
 
@@ -1642,7 +1720,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                           <button
                             type="button"
                             onClick={() => setShowAdvanced((v) => !v)}
-                            className="text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+                            className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300"
                           >
                             {showAdvanced
                               ? '− Hide advanced options'
@@ -1650,23 +1728,23 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                           </button>
 
                           {showAdvanced && (
-                            <div className="mt-3 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                            <div className="mt-3 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/60">
                               <div className="grid grid-cols-2 gap-3">
                                 <div>
-                                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                                     Code Length
                                   </label>
                                   <select
                                     value={projOtpLen}
                                     onChange={(e) => setProjOtpLen(Number(e.target.value))}
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                                   >
                                     <option value={6}>6 digits</option>
                                     <option value={4}>4 digits</option>
                                   </select>
                                 </div>
                                 <div>
-                                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                                     Expiry (minutes)
                                   </label>
                                   <input
@@ -1675,13 +1753,13 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                                     max={30}
                                     value={projExpiry}
                                     onChange={(e) => setProjExpiry(Number(e.target.value))}
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                                   />
                                 </div>
                               </div>
 
                               <div>
-                                <label className="mb-1 block text-xs font-medium text-slate-700">
+                                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                                   Allowed Origins (Optional)
                                 </label>
                                 <input
@@ -1689,12 +1767,12 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                                   value={projOrigins}
                                   onChange={(e) => setProjOrigins(e.target.value)}
                                   placeholder="https://example.com, http://localhost:3001"
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
                                 />
                               </div>
 
                               <div>
-                                <label className="mb-1 block text-xs font-medium text-slate-700">
+                                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                                   Custom Message Template (Optional)
                                 </label>
                                 <textarea
@@ -1702,9 +1780,9 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                                   value={projTemplate}
                                   onChange={(e) => setProjTemplate(e.target.value)}
                                   placeholder="*{{APP}}*: Your code is *{{OTP}}*. Valid for {{EXPIRY}} mins."
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600"
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
                                 />
-                                <p className="mt-1 text-[11px] text-slate-500">
+                                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                                   Variables: <code>{'{{OTP}}'}</code>, <code>{'{{APP}}'}</code>,{' '}
                                   <code>{'{{EXPIRY}}'}</code>
                                 </p>
@@ -1714,16 +1792,16 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                         </div>
 
                         {projError && (
-                          <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                          <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-300">
                             {projError}
                           </p>
                         )}
 
-                        <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
+                        <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4 dark:border-slate-800">
                           <button
                             type="button"
                             onClick={closeCreateKeyModal}
-                            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                           >
                             Cancel
                           </button>
@@ -1742,20 +1820,20 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                     </>
                   ) : (
                     <>
-                      <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+                      <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 dark:border-slate-800">
                         <div className="flex items-center gap-2.5">
-                          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200">
+                          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400 dark:ring-emerald-800/70">
                             <CheckCircleIcon className="h-4 w-4" />
                           </div>
                           <div>
-                            <h3 className="text-base font-semibold text-slate-900">API key created</h3>
-                            <p className="text-xs text-slate-500">Project: {newlyCreatedKey.name}</p>
+                            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">API key created</h3>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">Project: {newlyCreatedKey.name}</p>
                           </div>
                         </div>
                         <button
                           type="button"
                           onClick={closeCreateKeyModal}
-                          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                         >
                           <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <path d="M18 6 6 18" />
@@ -1766,16 +1844,16 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
 
                       <div className="space-y-4 p-6">
                         <div>
-                          <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                          <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
                             Your new API key
                           </label>
-                          <div className="flex items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 p-1.5 pl-3 focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-600/15">
+                          <div className="flex items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 p-1.5 pl-3 focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-600/15 dark:border-slate-700 dark:bg-slate-800">
                             <input
                               type="text"
                               readOnly
                               value={newlyCreatedKey.rawKey}
                               onFocus={(e) => e.target.select()}
-                              className="w-full min-w-0 bg-transparent font-mono text-xs font-medium text-slate-900 outline-none"
+                              className="w-full min-w-0 bg-transparent font-mono text-xs font-medium text-slate-900 outline-none dark:text-slate-100"
                             />
                             <button
                               type="button"
@@ -1788,18 +1866,18 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                           </div>
                         </div>
 
-                        <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800">
+                        <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-300">
                           Save this key now — for security, the full key will not be shown again once you close this dialog.
                         </div>
 
-                        <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                        <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
                           <button
                             type="button"
                             onClick={() => {
                               setCreateKeyModalOpen(false);
                               setActiveTab('integrate');
                             }}
-                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 transition hover:text-emerald-800"
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 transition hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300"
                           >
                             <CodeIcon className="h-3.5 w-3.5" />
                             View integration code →
@@ -1807,7 +1885,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                           <button
                             type="button"
                             onClick={closeCreateKeyModal}
-                            className="rounded-xl bg-slate-900 px-5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
+                            className="rounded-xl bg-slate-900 px-5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                           >
                             Done
                           </button>
@@ -1822,25 +1900,25 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
             {/* QUICKSTART MODAL FOR EXISTING KEYS */}
             {quickstartProject && (
               <div
-                className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]"
+                className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px] dark:bg-black/70"
                 onClick={(e) => {
                   if (e.target === e.currentTarget) setQuickstartProject(null);
                 }}
               >
-                <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
-                  <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+                <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 dark:border-slate-800">
                     <div>
-                      <h3 className="text-base font-semibold text-slate-900">
+                      <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                         Quickstart — {quickstartProject.name}
                       </h3>
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
                         Send and verify WhatsApp OTPs using this project&apos;s API key
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => setQuickstartProject(null)}
-                      className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                      className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                     >
                       <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <path d="M18 6 6 18" />
@@ -1864,24 +1942,24 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                     return (
                       <div className="space-y-4 p-6">
                         <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-slate-700">cURL Example</span>
+                          <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">cURL Example</span>
                           <button
                             type="button"
                             onClick={() => copyText('qs-curl', snippet)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                           >
                             <CopyIcon />
                             {copied === 'qs-curl' ? 'Copied' : 'Copy'}
                           </button>
                         </div>
-                        <pre className="overflow-x-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
+                        <pre className="overflow-x-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100 dark:border dark:border-slate-800 dark:bg-slate-950">
                           {snippet}
                         </pre>
-                        <div className="flex justify-end border-t border-slate-100 pt-3">
+                        <div className="flex justify-end border-t border-slate-100 pt-3 dark:border-slate-800">
                           <button
                             type="button"
                             onClick={() => setQuickstartProject(null)}
-                            className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                            className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                           >
                             Close
                           </button>
@@ -1897,34 +1975,34 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
 
         {/* TAB 3: INTEGRATE */}
         {activeTab === 'integrate' && (
-          <section className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <section className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
             {/* Simple 3-Step Strip */}
             <div className="grid gap-3 sm:grid-cols-3">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
                 <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-xs font-semibold text-white">
                   1
                 </span>
-                <p className="mt-2 text-sm font-semibold text-slate-900">Create an API Key</p>
-                <p className="mt-0.5 text-xs text-slate-500">
+                <p className="mt-2 text-sm font-semibold text-slate-900 dark:text-slate-100">Create an API Key</p>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                   Open the API Keys tab and generate a dedicated key for your project.
                 </p>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
                 <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-xs font-semibold text-white">
                   2
                 </span>
-                <p className="mt-2 text-sm font-semibold text-slate-900">Send OTP via API</p>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Call <code className="font-mono text-emerald-700">POST /api/v1/otp/send</code> from your backend.
+                <p className="mt-2 text-sm font-semibold text-slate-900 dark:text-slate-100">Send OTP via API</p>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Call <code className="font-mono text-emerald-700 dark:text-emerald-400">POST /api/v1/otp/send</code> from your backend.
                 </p>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
                 <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-xs font-semibold text-white">
                   3
                 </span>
-                <p className="mt-2 text-sm font-semibold text-slate-900">Verify User Code</p>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Call <code className="font-mono text-emerald-700">POST /api/v1/otp/verify</code> and check <code className="font-mono">verified: true</code>.
+                <p className="mt-2 text-sm font-semibold text-slate-900 dark:text-slate-100">Verify User Code</p>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Call <code className="font-mono text-emerald-700 dark:text-emerald-400">POST /api/v1/otp/verify</code> and check <code className="font-mono">verified: true</code>.
                 </p>
               </div>
             </div>
@@ -1939,8 +2017,8 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                       onClick={() => setSdkLang(lang)}
                       className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                         sdkLang === lang
-                          ? 'bg-slate-900 text-white'
-                          : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                          ? 'bg-slate-900 text-white dark:bg-emerald-600 dark:text-white'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white'
                       }`}
                     >
                       {integrationSnippets[lang].label}
@@ -1950,14 +2028,14 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
 
                 <button
                   onClick={() => copyText(sdkLang, integrationSnippets[sdkLang].code)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <CopyIcon />
                   {copied === sdkLang ? 'Copied' : 'Copy Snippet'}
                 </button>
               </div>
 
-              <div className="overflow-hidden rounded-xl bg-slate-900 p-5 shadow-inner">
+              <div className="overflow-hidden rounded-xl bg-slate-900 p-5 shadow-inner dark:border dark:border-slate-800 dark:bg-slate-950">
                 <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-slate-100">
                   {integrationSnippets[sdkLang].code}
                 </pre>
@@ -1966,27 +2044,27 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
 
             {/* Endpoint Reference */}
             <div className="grid gap-3 md:grid-cols-3">
-              <div className="rounded-xl border border-slate-200 p-4">
-                <span className="inline-block rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700">
+              <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-800 dark:bg-slate-800/40">
+                <span className="inline-block rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
                   GET /api/v1/status
                 </span>
-                <p className="mt-2 text-xs text-slate-600">
+                <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
                   Validate your API key and check whether WhatsApp is connected and ready.
                 </p>
               </div>
-              <div className="rounded-xl border border-slate-200 p-4">
-                <span className="inline-block rounded bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700">
+              <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-800 dark:bg-slate-800/40">
+                <span className="inline-block rounded bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
                   POST /api/v1/otp/send
                 </span>
-                <p className="mt-2 text-xs text-slate-600">
+                <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
                   Dispatch a time-limited OTP. Accepts <code className="font-mono">phone</code>, <code className="font-mono">purpose</code>, and optional <code className="font-mono">appName</code>.
                 </p>
               </div>
-              <div className="rounded-xl border border-slate-200 p-4">
-                <span className="inline-block rounded bg-violet-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-violet-700">
+              <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-800 dark:bg-slate-800/40">
+                <span className="inline-block rounded bg-violet-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">
                   POST /api/v1/otp/verify
                 </span>
-                <p className="mt-2 text-xs text-slate-600">
+                <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
                   Verify the code once and receive a signed <code className="font-mono">verificationToken</code>.
                 </p>
               </div>
@@ -2000,8 +2078,8 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
             {/* Header */}
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h2 className="text-2xl font-bold tracking-tight text-slate-900">Activity Logs</h2>
-                <p className="mt-1 text-sm text-slate-500">
+                <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">Activity Logs</h2>
+                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
                   Full audit history of sign-ins, session durations, failed attempts, API keys, WhatsApp events, and OTP traffic.
                 </p>
               </div>
@@ -2011,9 +2089,9 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                   type="button"
                   onClick={() => fetchLogs()}
                   disabled={logsLoading || clearingLogs}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-600 shadow-sm transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-600 shadow-sm transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white"
                 >
-                  <RefreshIcon className={`h-3.5 w-3.5 ${logsLoading ? 'animate-spin text-emerald-600' : ''}`} />
+                  <RefreshIcon className={`h-3.5 w-3.5 ${logsLoading ? 'animate-spin text-emerald-600 dark:text-emerald-400' : ''}`} />
                   {logsLoading ? 'Refreshing...' : 'Refresh'}
                 </button>
 
@@ -2028,12 +2106,12 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                       Clearing...
                     </button>
                   ) : confirmClearLogs ? (
-                    <div className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 p-1 pl-2.5">
-                      <span className="text-xs font-medium text-rose-800">Clear logs?</span>
+                    <div className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 p-1 pl-2.5 dark:border-rose-900/70 dark:bg-rose-950/50">
+                      <span className="text-xs font-medium text-rose-800 dark:text-rose-300">Clear logs?</span>
                       <button
                         type="button"
                         onClick={() => setConfirmClearLogs(false)}
-                        className="rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                        className="rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                       >
                         Cancel
                       </button>
@@ -2049,7 +2127,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                     <button
                       type="button"
                       onClick={() => setConfirmClearLogs(true)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-300 dark:hover:bg-rose-900/60"
                     >
                       Clear {logFilter === 'ALL' ? 'All' : logFilter.replace('_', ' ')}
                     </button>
@@ -2079,8 +2157,8 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                   }}
                   className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
                     logFilter === cat.id
-                      ? 'bg-slate-900 text-white shadow-sm'
-                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                      ? 'bg-slate-900 text-white shadow-sm dark:bg-emerald-600 dark:text-white'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white'
                   }`}
                 >
                   {cat.label}
@@ -2089,11 +2167,11 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
             </div>
 
             {/* Logs Table Card */}
-            <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
               {logs.length === 0 ? (
                 <div className="px-6 py-14 text-center">
-                  <p className="text-sm font-semibold text-slate-800">No activity recorded yet</p>
-                  <p className="mt-1 text-xs text-slate-500">
+                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">No activity recorded yet</p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     Sign-ins, sign-outs, failed attempts, API key changes, and OTP events will appear here automatically.
                   </p>
                 </div>
@@ -2102,7 +2180,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                   <div className={`overflow-x-auto transition-opacity ${logsLoading ? 'opacity-60' : ''}`}>
                     <table className="w-full text-left text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500">
+                        <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">
                           <th className="px-4 py-3 font-semibold">Time</th>
                           <th className="px-4 py-3 font-semibold">Category</th>
                           <th className="px-4 py-3 font-semibold">User / Actor</th>
@@ -2112,26 +2190,28 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                           <th className="px-4 py-3 text-right font-semibold">Delete</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                         {logs.map((log) => {
                           const isRowDeleting = deletingLogId === log.id;
                           const catBadge =
                             log.category === 'AUTH'
-                              ? 'bg-violet-50 text-violet-700 ring-violet-200/80'
+                              ? 'bg-violet-50 text-violet-700 ring-violet-200/80 dark:bg-violet-950/60 dark:text-violet-300 dark:ring-violet-800/70'
                               : log.category === 'API_KEY'
-                              ? 'bg-sky-50 text-sky-700 ring-sky-200/80'
+                              ? 'bg-sky-50 text-sky-700 ring-sky-200/80 dark:bg-sky-950/60 dark:text-sky-300 dark:ring-sky-800/70'
                               : log.category === 'WHATSAPP'
-                              ? 'bg-teal-50 text-teal-700 ring-teal-200/80'
-                              : 'bg-emerald-50 text-emerald-700 ring-emerald-200/80';
+                              ? 'bg-teal-50 text-teal-700 ring-teal-200/80 dark:bg-teal-950/60 dark:text-teal-300 dark:ring-teal-800/70'
+                              : 'bg-emerald-50 text-emerald-700 ring-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/70';
 
                           return (
                             <tr
                               key={log.id}
                               className={`transition ${
-                                isRowDeleting ? 'bg-rose-50/40 opacity-60' : 'hover:bg-slate-50/70'
+                                isRowDeleting
+                                  ? 'bg-rose-50/40 opacity-60 dark:bg-rose-950/30'
+                                  : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
                               }`}
                             >
-                              <td className="whitespace-nowrap px-4 py-3.5 text-slate-500">
+                              <td className="whitespace-nowrap px-4 py-3.5 text-slate-500 dark:text-slate-400">
                                 {new Date(log.createdAt).toLocaleString()}
                               </td>
                               <td className="whitespace-nowrap px-4 py-3.5">
@@ -2142,33 +2222,33 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                                 </span>
                               </td>
                               <td className="px-4 py-3.5">
-                                <p className="font-semibold text-slate-900">{log.actor}</p>
+                                <p className="font-semibold text-slate-900 dark:text-slate-100">{log.actor}</p>
                                 {(log.device || log.ip) && (
-                                  <p className="mt-0.5 text-[11px] text-slate-400">
+                                  <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
                                     {[log.device, log.ip].filter((v) => v && v !== '—').join(' · ') || '—'}
                                   </p>
                                 )}
                               </td>
                               <td className="whitespace-nowrap px-4 py-3.5">
-                                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
+                                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                                   {log.action}
                                 </span>
                                 {log.target && log.target !== '—' && (
-                                  <p className="mt-1 font-mono text-[11px] text-slate-500">{log.target}</p>
+                                  <p className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">{log.target}</p>
                                 )}
                               </td>
                               <td className="whitespace-nowrap px-4 py-3.5">
                                 <span
                                   className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
                                     log.status === 'SUCCESS'
-                                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80'
-                                      : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/80'
+                                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/70'
+                                      : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/80 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800/70'
                                   }`}
                                 >
                                   {log.code}
                                 </span>
                               </td>
-                              <td className="max-w-xs px-4 py-3.5 text-slate-600">
+                              <td className="max-w-xs px-4 py-3.5 text-slate-600 dark:text-slate-300">
                                 {log.detail || '—'}
                               </td>
                               <td className="whitespace-nowrap px-4 py-3.5 text-right">
@@ -2177,7 +2257,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                                   onClick={() => handleDeleteLog(log.id)}
                                   disabled={isRowDeleting || clearingLogs}
                                   title="Delete log entry"
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-60"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-rose-800/70 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
                                 >
                                   {isRowDeleting ? (
                                     <>
@@ -2216,18 +2296,18 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                     }
 
                     return (
-                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-4 py-3 text-xs">
-                        <div className="flex flex-wrap items-center gap-3 text-slate-600">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-4 py-3 text-xs dark:border-slate-800 dark:bg-slate-800/50">
+                        <div className="flex flex-wrap items-center gap-3 text-slate-600 dark:text-slate-400">
                           <span>
                             Showing{' '}
-                            <span className="font-semibold text-slate-900">
+                            <span className="font-semibold text-slate-900 dark:text-slate-100">
                               {startItem}–{endItem}
                             </span>{' '}
-                            of <span className="font-semibold text-slate-900">{totalCount}</span>{' '}
+                            of <span className="font-semibold text-slate-900 dark:text-slate-100">{totalCount}</span>{' '}
                             {totalCount === 1 ? 'event' : 'events'}
                           </span>
-                          <span className="hidden h-4 w-px bg-slate-200 sm:inline-block" />
-                          <label className="inline-flex items-center gap-1.5 text-slate-500">
+                          <span className="hidden h-4 w-px bg-slate-200 sm:inline-block dark:bg-slate-700" />
+                          <label className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
                             <span>Per page</span>
                             <select
                               value={logPageSize}
@@ -2236,7 +2316,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                                 setLogPageSize(Number(e.target.value));
                                 setLogPage(1);
                               }}
-                              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 disabled:opacity-60"
+                              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                             >
                               <option value={10}>10</option>
                               <option value={20}>20</option>
@@ -2250,7 +2330,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                             type="button"
                             onClick={() => setLogPage((p) => Math.max(1, p - 1))}
                             disabled={!hasPrev || logsLoading}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-45"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
                           >
                             ← Previous
                           </button>
@@ -2266,20 +2346,20 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                                   className={`min-w-[30px] rounded-lg px-2 py-1.5 text-center text-xs font-semibold transition ${
                                     item === page
                                       ? 'bg-emerald-600 text-white shadow-sm'
-                                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
                                   } disabled:cursor-not-allowed disabled:opacity-60`}
                                 >
                                   {item}
                                 </button>
                               ) : (
-                                <span key={item} className="px-1.5 text-slate-400">
+                                <span key={item} className="px-1.5 text-slate-400 dark:text-slate-500">
                                   …
                                 </span>
                               )
                             )}
                           </div>
 
-                          <span className="px-2 text-xs font-medium text-slate-500 sm:hidden">
+                          <span className="px-2 text-xs font-medium text-slate-500 sm:hidden dark:text-slate-400">
                             Page {page} / {totalPages}
                           </span>
 
@@ -2287,7 +2367,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                             type="button"
                             onClick={() => setLogPage((p) => Math.min(totalPages, p + 1))}
                             disabled={!hasNext || logsLoading}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-45"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
                           >
                             Next →
                           </button>
