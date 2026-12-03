@@ -1,5 +1,5 @@
 import { getPgPool } from './postgresAuthState.js';
-import { waManager } from './whatsapp.js';
+import { waPool } from './whatsapp.js';
 
 let stopped = false;
 let pollTimer = null;
@@ -41,35 +41,58 @@ async function ensureBridgeTables(pool) {
   `);
 }
 
-async function pushWorkerState(pool, snapshot) {
+async function upsertSessionState(pool, s) {
+  await pool.query(
+    `INSERT INTO wa_worker_state (
+       id, status, connected, qr_data_url, user_json, storage_mode, last_error, queue_length, heartbeat_at
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+     ON CONFLICT (id) DO UPDATE SET
+       status = EXCLUDED.status,
+       connected = EXCLUDED.connected,
+       qr_data_url = EXCLUDED.qr_data_url,
+       user_json = EXCLUDED.user_json,
+       storage_mode = EXCLUDED.storage_mode,
+       last_error = EXCLUDED.last_error,
+       queue_length = EXCLUDED.queue_length,
+       heartbeat_at = NOW()`,
+    [
+      s.sessionId || 'default',
+      s.status,
+      Boolean(s.connected),
+      s.qrDataUrl || null,
+      s.user ? JSON.stringify(s.user) : null,
+      s.storageMode || 'neon-postgres',
+      s.lastError || null,
+      Number(s.queueLength || 0),
+    ]
+  );
+}
+
+async function pushAllStates(pool, singleSnapshot) {
   if (stopped || isPushingState) return;
   isPushingState = true;
   try {
-    const s = snapshot || waManager.getStatus();
+    // Always maintain a '__worker__' heartbeat row so web knows the worker is online
     await pool.query(
       `INSERT INTO wa_worker_state (
          id, status, connected, qr_data_url, user_json, storage_mode, last_error, queue_length, heartbeat_at
        )
-       VALUES ('primary', $1, $2, $3, $4, $5, $6, $7, NOW())
+       VALUES ('__worker__', 'ONLINE', TRUE, NULL, NULL, 'neon-postgres', NULL, 0, NOW())
        ON CONFLICT (id) DO UPDATE SET
-         status = EXCLUDED.status,
-         connected = EXCLUDED.connected,
-         qr_data_url = EXCLUDED.qr_data_url,
-         user_json = EXCLUDED.user_json,
-         storage_mode = EXCLUDED.storage_mode,
-         last_error = EXCLUDED.last_error,
-         queue_length = EXCLUDED.queue_length,
-         heartbeat_at = NOW()`,
-      [
-        s.status,
-        Boolean(s.connected),
-        s.qrDataUrl || null,
-        s.user ? JSON.stringify(s.user) : null,
-        s.storageMode || 'neon-postgres',
-        s.lastError || null,
-        Number(s.queueLength || 0),
-      ]
+         status = 'ONLINE',
+         connected = TRUE,
+         heartbeat_at = NOW()`
     );
+
+    if (singleSnapshot) {
+      await upsertSessionState(pool, singleSnapshot);
+    } else {
+      const snapshots = waPool.getAllStatuses();
+      for (const s of snapshots) {
+        await upsertSessionState(pool, s);
+      }
+    }
   } catch (err) {
     console.warn('[BRIDGE] State sync warning:', err.message);
   } finally {
@@ -78,7 +101,9 @@ async function pushWorkerState(pool, snapshot) {
 }
 
 async function executeJob(pool, job) {
-  const payload = typeof job.payload === 'string' ? JSON.parse(job.payload || '{}') : (job.payload || {});
+  const payload =
+    typeof job.payload === 'string' ? JSON.parse(job.payload || '{}') : (job.payload || {});
+  const sessionId = String(payload.sessionId || 'default');
 
   try {
     let result = { ok: true };
@@ -91,14 +116,18 @@ async function executeJob(pool, job) {
       if (message.length > 1000) {
         throw Object.assign(new Error('Message cannot exceed 1,000 characters.'), { statusCode: 400 });
       }
-      const sendRes = await waManager.enqueueSend(phone, message);
+      const sendRes = await waPool.enqueueSend(sessionId, phone, message);
       result = { ok: true, ...sendRes };
     } else if (job.type === 'LOGOUT') {
-      await waManager.logout();
+      await waPool.logout(sessionId);
       result = { ok: true, message: 'WhatsApp session disconnected. Preparing a new QR code.' };
     } else if (job.type === 'RECONNECT') {
-      await waManager.reconnect();
+      await waPool.reconnect(sessionId);
       result = { ok: true, message: 'Reconnecting WhatsApp session...' };
+    } else if (job.type === 'STATUS') {
+      const status = waPool.getStatus(sessionId);
+      await upsertSessionState(pool, status);
+      result = status;
     } else {
       throw Object.assign(new Error(`Unsupported job type: ${job.type}`), { statusCode: 400 });
     }
@@ -149,7 +178,7 @@ async function pollJobs(pool) {
 
     if (rows.length > 0) {
       await Promise.allSettled(rows.map((job) => executeJob(pool, job)));
-      await pushWorkerState(pool);
+      await pushAllStates(pool);
     }
   } catch (err) {
     console.warn('[BRIDGE] Job poll warning:', err.message);
@@ -162,35 +191,35 @@ export async function startNeonBridge() {
   const pool = await getPgPool();
   if (!pool) {
     console.log('[BRIDGE] DATABASE_URL not set; running in HTTP-only mode.');
-    return;
+    return false;
   }
 
   stopped = false;
   await ensureBridgeTables(pool);
-  await pushWorkerState(pool);
+  await pushAllStates(pool);
 
-  unsubscribeState = waManager.onStateChange((snapshot) => {
-    pushWorkerState(pool, snapshot);
+  unsubscribeState = waPool.onStateChange((snapshot) => {
+    pushAllStates(pool, snapshot);
   });
 
-  // Fast 500ms direct Neon job pickup (zero tunnel, zero 502)
+  const pollIntervalMs = Math.max(250, Number(process.env.BRIDGE_POLL_INTERVAL_MS || 500));
+
   pollTimer = setInterval(() => {
     pollJobs(pool);
-  }, 500);
+  }, pollIntervalMs);
 
-  // Heartbeat every 15s so Vercel always knows the worker is live
   heartbeatTimer = setInterval(() => {
-    pushWorkerState(pool);
+    pushAllStates(pool);
   }, 15000);
 
-  // Clean up old jobs every 5 minutes
   cleanupTimer = setInterval(() => {
     pool
       .query(`DELETE FROM wa_jobs WHERE created_at < NOW() - INTERVAL '1 hour'`)
       .catch(() => {});
   }, 5 * 60 * 1000);
 
-  console.log('[BRIDGE] Direct Neon PostgreSQL bridge active (zero-tunnel mode).');
+  console.log(`[BRIDGE] Direct Neon PostgreSQL bridge active (poll=${pollIntervalMs}ms).`);
+  return true;
 }
 
 export function stopNeonBridge() {

@@ -6,7 +6,11 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import QRCode from 'qrcode';
-import { loadAuthState } from './postgresAuthState.js';
+import {
+  listStoredSessionIds,
+  loadAuthState,
+  sanitizeSessionId,
+} from './postgresAuthState.js';
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
 
@@ -23,8 +27,10 @@ function normalizePhone(input) {
   return digits;
 }
 
-class WhatsAppManager {
-  constructor() {
+class WhatsAppSession {
+  constructor(sessionId, onStateChange) {
+    this.sessionId = sanitizeSessionId(sessionId);
+    this.onStateChangeCallback = onStateChange;
     this.sock = null;
     this.clearAuthState = null;
     this.status = 'INITIALIZING'; // INITIALIZING | WAITING_QR | CONNECTED | DISCONNECTED
@@ -36,24 +42,17 @@ class WhatsAppManager {
     this.reconnectTimer = null;
     this.reconnectAttempt = 0;
     this.isStarting = false;
+    this.started = false;
 
-    // Serial send queue with natural pacing to protect the WhatsApp account
     this.sendQueue = [];
     this.isProcessingQueue = false;
     this.jidCache = new Map();
-    this.stateListeners = new Set();
-  }
-
-  onStateChange(listener) {
-    this.stateListeners.add(listener);
-    return () => this.stateListeners.delete(listener);
   }
 
   emitState() {
-    const snapshot = this.getStatus();
-    for (const listener of this.stateListeners) {
+    if (this.onStateChangeCallback) {
       try {
-        listener(snapshot);
+        this.onStateChangeCallback(this.getStatus());
       } catch {
         // ignore listener errors
       }
@@ -62,6 +61,7 @@ class WhatsAppManager {
 
   getStatus() {
     return {
+      sessionId: this.sessionId,
       status: this.status,
       connected: this.status === 'CONNECTED',
       qrDataUrl: this.status === 'WAITING_QR' ? this.qrDataUrl : null,
@@ -76,6 +76,7 @@ class WhatsAppManager {
   async start() {
     if (this.isStarting) return;
     this.isStarting = true;
+    this.started = true;
 
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -86,7 +87,7 @@ class WhatsAppManager {
       this.status = 'INITIALIZING';
       this.lastError = null;
 
-      const { state, saveCreds, clearState, storageMode } = await loadAuthState();
+      const { state, saveCreds, clearState, storageMode } = await loadAuthState(this.sessionId);
       this.clearAuthState = clearState;
       this.storageMode = storageMode;
 
@@ -120,7 +121,7 @@ class WhatsAppManager {
           await saveCreds();
         } catch (err) {
           this.lastError = `Failed to persist credentials: ${err.message}`;
-          console.error('[WA] Failed saving credentials:', err);
+          console.error(`[WA:${this.sessionId}] Failed saving credentials:`, err);
         }
       });
 
@@ -142,7 +143,7 @@ class WhatsAppManager {
           } catch (err) {
             this.lastError = `Failed to render QR code: ${err.message}`;
           }
-          console.log('[WA] QR code ready for pairing.');
+          console.log(`[WA:${this.sessionId}] QR code ready for pairing.`);
           this.emitState();
         }
 
@@ -160,7 +161,7 @@ class WhatsAppManager {
             phone: cleanPhone,
             name: sock.user?.name || 'WhatsApp Device',
           };
-          console.log(`[WA] Connected as +${cleanPhone} (storage: ${this.storageMode})`);
+          console.log(`[WA:${this.sessionId}] Connected as +${cleanPhone} (${this.storageMode})`);
           this.emitState();
         }
 
@@ -173,9 +174,8 @@ class WhatsAppManager {
           this.qrDataUrl = null;
           this.user = null;
 
-          // WhatsApp requires a one-time socket restart immediately after initial QR pairing
           if (statusCode === DisconnectReason.restartRequired) {
-            console.log('[WA] Pairing complete; restarting socket to finalize connection...');
+            console.log(`[WA:${this.sessionId}] Pairing complete; restarting socket...`);
             this.status = 'INITIALIZING';
             this.lastError = null;
             this.reconnectAttempt = 0;
@@ -184,10 +184,12 @@ class WhatsAppManager {
             return;
           }
 
-          console.warn(`[WA] Connection closed: ${reason}`);
+          console.warn(`[WA:${this.sessionId}] Connection closed: ${reason}`);
           this.status = 'DISCONNECTED';
 
           const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+          const isReplaced = statusCode === DisconnectReason.connectionReplaced;
+
           if (isLoggedOut) {
             this.lastError = 'Device was logged out. Generating a new QR code...';
             this.emitState();
@@ -196,10 +198,15 @@ class WhatsAppManager {
                 await this.clearAuthState();
               }
             } catch (err) {
-              console.error('[WA] Failed clearing auth state:', err);
+              console.error(`[WA:${this.sessionId}] Failed clearing auth state:`, err);
             }
             this.reconnectAttempt = 0;
             this.scheduleReconnect(1500);
+          } else if (isReplaced) {
+            this.lastError =
+              'WhatsApp session was replaced by another running worker instance. Stop any duplicate worker and click Reconnect.';
+            console.error(`[WA:${this.sessionId}] Connection replaced by another instance.`);
+            this.emitState();
           } else {
             this.lastError = `Connection interrupted (${reason}). Reconnecting...`;
             this.emitState();
@@ -212,7 +219,7 @@ class WhatsAppManager {
     } catch (err) {
       this.status = 'DISCONNECTED';
       this.lastError = `Startup error: ${err.message}`;
-      console.error('[WA] Startup error:', err);
+      console.error(`[WA:${this.sessionId}] Startup error:`, err);
       this.scheduleReconnect(5000);
     } finally {
       this.isStarting = false;
@@ -247,6 +254,7 @@ class WhatsAppManager {
       this.qrDataUrl = null;
       this.user = null;
       this.lastError = null;
+      this.emitState();
       this.scheduleReconnect(1200);
     }
   }
@@ -264,12 +272,35 @@ class WhatsAppManager {
     await this.start();
   }
 
+  ensureAlive() {
+    const isReplaced = Boolean(this.lastError && this.lastError.includes('replaced by another'));
+    if (this.status === 'DISCONNECTED' && !this.isStarting && !this.reconnectTimer && !isReplaced) {
+      console.log(`[WA:${this.sessionId}] Health check triggered self-healing reconnect...`);
+      this.start();
+    }
+  }
+
+  shutdown() {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.sock) {
+      try {
+        this.sock.end?.(undefined);
+      } catch {
+        // ignore socket close errors
+      }
+      this.sock = null;
+    }
+  }
+
   enqueueSend(phone, message) {
     return new Promise((resolve, reject) => {
       if (this.status !== 'CONNECTED' || !this.sock) {
         return reject(
           Object.assign(
-            new Error('WhatsApp is not connected. Please scan the QR code from the dashboard first.'),
+            new Error('WhatsApp is not connected for this account. Please scan the QR code from your Overview page first.'),
             { statusCode: 503 }
           )
         );
@@ -342,7 +373,7 @@ class WhatsAppManager {
 
         const sent = await this.sock.sendMessage(targetJid, { text: job.message });
         const masked = `+${job.phone.slice(0, 4)}****${job.phone.slice(-3)}`;
-        console.log(`[WA] Sent message to ${masked} in ${Date.now() - t0}ms`);
+        console.log(`[WA:${this.sessionId}] Sent message to ${masked} in ${Date.now() - t0}ms`);
         job.resolve({
           messageId: sent?.key?.id || null,
           jid: targetJid,
@@ -352,7 +383,6 @@ class WhatsAppManager {
         job.reject(err);
       }
 
-      // Natural pacing between consecutive sends to protect the WhatsApp account
       if (this.sendQueue.length > 0) {
         const jitter = 1200 + Math.floor(Math.random() * 800);
         await sleep(jitter);
@@ -363,4 +393,91 @@ class WhatsAppManager {
   }
 }
 
-export const waManager = new WhatsAppManager();
+class WhatsAppSessionPool {
+  constructor() {
+    this.sessions = new Map();
+    this.stateListeners = new Set();
+  }
+
+  onStateChange(listener) {
+    this.stateListeners.add(listener);
+    return () => this.stateListeners.delete(listener);
+  }
+
+  emitState(snapshot) {
+    for (const listener of this.stateListeners) {
+      try {
+        listener(snapshot);
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
+
+  getSession(rawSessionId = 'default', { autoStart = false } = {}) {
+    const sessionId = sanitizeSessionId(rawSessionId);
+    let session = this.sessions.get(sessionId);
+    if (!session) {
+      session = new WhatsAppSession(sessionId, (snapshot) => this.emitState(snapshot));
+      this.sessions.set(sessionId, session);
+    }
+    if (autoStart && !session.started) {
+      session.start();
+    }
+    return session;
+  }
+
+  async initExistingSessions() {
+    try {
+      const storedIds = await listStoredSessionIds();
+      if (storedIds.length === 0) {
+        console.log('[WA] No pre-existing sessions found; sessions will start on demand.');
+        return;
+      }
+      console.log(`[WA] Resuming ${storedIds.length} stored WhatsApp session(s)...`);
+      for (const sessionId of storedIds) {
+        this.getSession(sessionId, { autoStart: true });
+      }
+    } catch (err) {
+      console.error('[WA] Failed to enumerate stored sessions:', err.message);
+    }
+  }
+
+  getStatus(rawSessionId = 'default') {
+    const session = this.getSession(rawSessionId, { autoStart: true });
+    return session.getStatus();
+  }
+
+  getAllStatuses() {
+    return Array.from(this.sessions.values()).map((s) => s.getStatus());
+  }
+
+  enqueueSend(rawSessionId = 'default', phone, message) {
+    const session = this.getSession(rawSessionId, { autoStart: true });
+    return session.enqueueSend(phone, message);
+  }
+
+  logout(rawSessionId = 'default') {
+    const session = this.getSession(rawSessionId, { autoStart: false });
+    return session.logout();
+  }
+
+  reconnect(rawSessionId = 'default') {
+    const session = this.getSession(rawSessionId, { autoStart: false });
+    return session.reconnect();
+  }
+
+  ensureAliveAll() {
+    for (const session of this.sessions.values()) {
+      session.ensureAlive();
+    }
+  }
+
+  shutdownAll() {
+    for (const session of this.sessions.values()) {
+      session.shutdown();
+    }
+  }
+}
+
+export const waPool = new WhatsAppSessionPool();

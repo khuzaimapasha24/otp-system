@@ -2,26 +2,29 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { addActivityLog } from '@/lib/logs';
 import { createProjectApiKey, listProjectApiKeys } from '@/lib/projects';
+import { getUserById } from '@/lib/users';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const user = await getCurrentUser();
-  if (!user) {
+  const sessionUser = await getCurrentUser();
+  if (!sessionUser) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
-  const projects = await listProjectApiKeys();
+  const dbUser = await getUserById(sessionUser.id);
+  const isAdmin = dbUser?.role === 'admin';
+  const projects = await listProjectApiKeys(isAdmin ? undefined : { ownerId: sessionUser.id });
   return NextResponse.json({ ok: true, projects });
 }
 
 export async function POST(req: NextRequest) {
-  const user = await getCurrentUser();
-  if (!user) {
+  const sessionUser = await getCurrentUser();
+  if (!sessionUser) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
-  const actor = `${user.name} (${user.email})`;
+  const actor = `${sessionUser.name} (${sessionUser.email})`;
   try {
     const body = await req.json();
     const origins = Array.isArray(body.allowedOrigins)
@@ -32,6 +35,7 @@ export async function POST(req: NextRequest) {
           .filter(Boolean);
 
     const created = await createProjectApiKey({
+      ownerId: sessionUser.id,
       name: String(body.name || ''),
       brandName: body.brandName ? String(body.brandName) : undefined,
       otpLength: Number(body.otpLength || 6),

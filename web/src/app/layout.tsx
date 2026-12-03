@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import { DashboardShell } from '@/components/DashboardShell';
+import { DashboardProvider } from '@/context/DashboardContext';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -42,7 +44,9 @@ export default function RootLayout({
         suppressHydrationWarning
         className="min-h-screen bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100"
       >
-        {children}
+        <DashboardProvider>
+          <DashboardShell>{children}</DashboardShell>
+        </DashboardProvider>
       </body>
     </html>
   );

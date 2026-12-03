@@ -4,6 +4,9 @@ import { getDbPool } from './db';
 
 export interface ProjectApiKey {
   id: string;
+  ownerId: string | null;
+  ownerName?: string | null;
+  ownerEmail?: string | null;
   name: string;
   brandName: string;
   keyPrefix: string;
@@ -35,6 +38,9 @@ function hashApiKey(rawKey: string): string {
 function toPublic(p: ProjectApiKey): PublicProjectApiKey {
   return {
     id: p.id,
+    ownerId: p.ownerId,
+    ownerName: p.ownerName ?? null,
+    ownerEmail: p.ownerEmail ?? null,
     name: p.name,
     brandName: p.brandName,
     keyPrefix: p.keyPrefix,
@@ -52,6 +58,9 @@ function toPublic(p: ProjectApiKey): PublicProjectApiKey {
 function mapRow(row: Record<string, unknown>): PublicProjectApiKey {
   return {
     id: String(row.id),
+    ownerId: row.owner_id ? String(row.owner_id) : null,
+    ownerName: row.owner_name ? String(row.owner_name) : null,
+    ownerEmail: row.owner_email ? String(row.owner_email) : null,
     name: String(row.name),
     brandName: String(row.brand_name),
     keyPrefix: String(row.key_prefix),
@@ -75,6 +84,7 @@ export function extractApiKey(req: NextRequest): string {
 }
 
 export async function createProjectApiKey(input: {
+  ownerId: string;
   name: string;
   brandName?: string;
   otpLength?: number;
@@ -101,6 +111,7 @@ export async function createProjectApiKey(input: {
 
   const doc: ProjectApiKey = {
     id: crypto.randomUUID(),
+    ownerId: input.ownerId,
     name: cleanName,
     brandName,
     keyPrefix,
@@ -119,12 +130,13 @@ export async function createProjectApiKey(input: {
   if (pool) {
     await pool.query(
       `INSERT INTO api_keys (
-        id, name, brand_name, key_prefix, key_hash, active,
+        id, owner_id, name, brand_name, key_prefix, key_hash, active,
         otp_length, expiry_minutes, message_template, allowed_origins,
         usage_count, last_used_at, created_at
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13)`,
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14)`,
       [
         doc.id,
+        doc.ownerId,
         doc.name,
         doc.brandName,
         doc.keyPrefix,
@@ -146,14 +158,33 @@ export async function createProjectApiKey(input: {
   return { project: toPublic(doc), rawKey };
 }
 
-export async function listProjectApiKeys(): Promise<PublicProjectApiKey[]> {
+export async function listProjectApiKeys(options?: {
+  ownerId?: string;
+}): Promise<PublicProjectApiKey[]> {
   const pool = await getDbPool();
   if (pool) {
-    const { rows } = await pool.query('SELECT * FROM api_keys ORDER BY created_at DESC');
+    const { rows } = options?.ownerId
+      ? await pool.query(
+          `SELECT k.*, u.name AS owner_name, u.email AS owner_email
+           FROM api_keys k
+           LEFT JOIN users u ON u.id = k.owner_id
+           WHERE k.owner_id = $1
+           ORDER BY k.created_at DESC`,
+          [options.ownerId]
+        )
+      : await pool.query(
+          `SELECT k.*, u.name AS owner_name, u.email AS owner_email
+           FROM api_keys k
+           LEFT JOIN users u ON u.id = k.owner_id
+           ORDER BY k.created_at DESC`
+        );
     return rows.map(mapRow);
   }
 
-  return memProjects.map(toPublic);
+  const filtered = options?.ownerId
+    ? memProjects.filter((p) => p.ownerId === options.ownerId)
+    : memProjects;
+  return filtered.map(toPublic);
 }
 
 export async function getProjectById(id: string): Promise<PublicProjectApiKey | null> {
@@ -197,7 +228,6 @@ export async function resolveProjectByApiKey(
 ): Promise<PublicProjectApiKey | null> {
   if (!rawKey) return null;
 
-  // 1. Check env fallback master key (OTP_API_KEY)
   const envKey = process.env.OTP_API_KEY?.trim();
   if (envKey) {
     const a = Buffer.from(rawKey);
@@ -205,6 +235,7 @@ export async function resolveProjectByApiKey(
     if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
       return {
         id: 'env-master-key',
+        ownerId: null,
         name: 'Default Master Key',
         brandName: process.env.APP_NAME || 'Verification',
         keyPrefix: 'env:OTP_API_KEY',
@@ -220,7 +251,6 @@ export async function resolveProjectByApiKey(
     }
   }
 
-  // 2. Check Neon PostgreSQL / Memory project keys
   const keyHash = hashApiKey(rawKey);
   const pool = await getDbPool();
   if (pool) {

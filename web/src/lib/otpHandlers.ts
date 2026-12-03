@@ -26,6 +26,7 @@ import { callWorker } from './workerClient';
 export interface OtpCallerContext {
   authorized: boolean;
   isAdmin: boolean;
+  userId?: string;
   project: PublicProjectApiKey | null;
 }
 
@@ -34,7 +35,12 @@ export async function resolveOtpCaller(req: NextRequest): Promise<OtpCallerConte
   if (rawKey) {
     const project = await resolveProjectByApiKey(rawKey);
     if (project) {
-      return { authorized: true, isAdmin: false, project };
+      return {
+        authorized: true,
+        isAdmin: false,
+        userId: project.ownerId || undefined,
+        project,
+      };
     }
     return { authorized: false, isAdmin: false, project: null };
   }
@@ -44,8 +50,10 @@ export async function resolveOtpCaller(req: NextRequest): Promise<OtpCallerConte
     return {
       authorized: true,
       isAdmin: true,
+      userId: user.id,
       project: {
         id: 'admin-dashboard',
+        ownerId: user.id,
         name: `${user.name} (Console)`,
         brandName: process.env.APP_NAME || 'Verification',
         keyPrefix: 'console',
@@ -218,9 +226,10 @@ export async function handleSendOtp(req: NextRequest) {
     expiryMinutes,
   });
 
+  const sessionId = project.ownerId || caller.userId || 'default';
   const workerRes = await callWorker<{ ok?: boolean; messageId?: string; error?: string }>('/send', {
     method: 'POST',
-    body: { phone, message },
+    body: { sessionId, phone, message },
     timeoutMs: 25000,
   });
 

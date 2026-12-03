@@ -10,6 +10,10 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: ENABLE_NEON_BRIDGE
+        value: "false"
+      - key: ALLOWED_ORIGIN
+        value: "*"
       - key: WORKER_SECRET
         sync: false
       - key: DATABASE_URL
