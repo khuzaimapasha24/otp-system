@@ -192,6 +192,16 @@ export default function DashboardPage() {
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
   const [logFilter, setLogFilter] = useState<LogFilter>('ALL');
+  const [logPage, setLogPage] = useState(1);
+  const [logPageSize, setLogPageSize] = useState(10);
+  const [logPagination, setLogPagination] = useState({
+    page: 1,
+    pageSize: 10,
+    totalCount: 0,
+    totalPages: 1,
+    hasPrev: false,
+    hasNext: false,
+  });
   const [deletingLogId, setDeletingLogId] = useState<string | null>(null);
   const [clearingLogs, setClearingLogs] = useState(false);
   const [confirmClearLogs, setConfirmClearLogs] = useState(false);
@@ -278,24 +288,32 @@ export default function DashboardPage() {
   }, [authenticated]);
 
   const fetchLogs = useCallback(
-    async (categoryOverride?: LogFilter) => {
+    async (opts?: { category?: LogFilter; page?: number; pageSize?: number }) => {
       if (!authenticated) return;
-      const activeCategory = categoryOverride ?? logFilter;
+      const activeCategory = opts?.category ?? logFilter;
+      const activePage = opts?.page ?? logPage;
+      const activePageSize = opts?.pageSize ?? logPageSize;
       setLogsLoading(true);
       try {
         const res = await fetch(
-          `/api/logs?category=${encodeURIComponent(activeCategory)}&limit=80`,
+          `/api/logs?category=${encodeURIComponent(activeCategory)}&page=${activePage}&pageSize=${activePageSize}`,
           { cache: 'no-store' }
         );
         const data = await res.json();
         if (res.ok && Array.isArray(data.logs)) {
           setLogs(data.logs);
+          if (data.pagination) {
+            setLogPagination(data.pagination);
+            if (data.pagination.page !== activePage) {
+              setLogPage(data.pagination.page);
+            }
+          }
         }
       } finally {
         setLogsLoading(false);
       }
     },
-    [authenticated, logFilter]
+    [authenticated, logFilter, logPage, logPageSize]
   );
 
   async function handleDeleteLog(id: string) {
@@ -304,7 +322,7 @@ export default function DashboardPage() {
     try {
       const res = await fetch(`/api/logs/${id}`, { method: 'DELETE' });
       if (res.ok) {
-        setLogs((prev) => prev.filter((item) => item.id !== id));
+        await fetchLogs({ category: logFilter, page: logPage, pageSize: logPageSize });
       }
     } finally {
       setDeletingLogId(null);
@@ -320,8 +338,9 @@ export default function DashboardPage() {
       });
       if (res.ok) {
         setLogs([]);
+        setLogPage(1);
       }
-      await fetchLogs(logFilter);
+      await fetchLogs({ category: logFilter, page: 1, pageSize: logPageSize });
     } finally {
       setClearingLogs(false);
       setConfirmClearLogs(false);
@@ -2055,6 +2074,7 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                   type="button"
                   onClick={() => {
                     setLogFilter(cat.id);
+                    setLogPage(1);
                     setConfirmClearLogs(false);
                   }}
                   className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
@@ -2078,102 +2098,204 @@ curl -X POST "${origin}/api/v1/otp/verify" \\
                   </p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500">
-                        <th className="px-4 py-3 font-semibold">Time</th>
-                        <th className="px-4 py-3 font-semibold">Category</th>
-                        <th className="px-4 py-3 font-semibold">User / Actor</th>
-                        <th className="px-4 py-3 font-semibold">Action &amp; Target</th>
-                        <th className="px-4 py-3 font-semibold">Status</th>
-                        <th className="px-4 py-3 font-semibold">Details</th>
-                        <th className="px-4 py-3 text-right font-semibold">Delete</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {logs.map((log) => {
-                        const isRowDeleting = deletingLogId === log.id;
-                        const catBadge =
-                          log.category === 'AUTH'
-                            ? 'bg-violet-50 text-violet-700 ring-violet-200/80'
-                            : log.category === 'API_KEY'
-                            ? 'bg-sky-50 text-sky-700 ring-sky-200/80'
-                            : log.category === 'WHATSAPP'
-                            ? 'bg-teal-50 text-teal-700 ring-teal-200/80'
-                            : 'bg-emerald-50 text-emerald-700 ring-emerald-200/80';
+                <>
+                  <div className={`overflow-x-auto transition-opacity ${logsLoading ? 'opacity-60' : ''}`}>
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500">
+                          <th className="px-4 py-3 font-semibold">Time</th>
+                          <th className="px-4 py-3 font-semibold">Category</th>
+                          <th className="px-4 py-3 font-semibold">User / Actor</th>
+                          <th className="px-4 py-3 font-semibold">Action &amp; Target</th>
+                          <th className="px-4 py-3 font-semibold">Status</th>
+                          <th className="px-4 py-3 font-semibold">Details</th>
+                          <th className="px-4 py-3 text-right font-semibold">Delete</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {logs.map((log) => {
+                          const isRowDeleting = deletingLogId === log.id;
+                          const catBadge =
+                            log.category === 'AUTH'
+                              ? 'bg-violet-50 text-violet-700 ring-violet-200/80'
+                              : log.category === 'API_KEY'
+                              ? 'bg-sky-50 text-sky-700 ring-sky-200/80'
+                              : log.category === 'WHATSAPP'
+                              ? 'bg-teal-50 text-teal-700 ring-teal-200/80'
+                              : 'bg-emerald-50 text-emerald-700 ring-emerald-200/80';
 
-                        return (
-                          <tr
-                            key={log.id}
-                            className={`transition ${
-                              isRowDeleting ? 'bg-rose-50/40 opacity-60' : 'hover:bg-slate-50/70'
-                            }`}
-                          >
-                            <td className="whitespace-nowrap px-4 py-3.5 text-slate-500">
-                              {new Date(log.createdAt).toLocaleString()}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3.5">
-                              <span
-                                className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-semibold ring-1 ${catBadge}`}
-                              >
-                                {log.category.replace('_', ' ')}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3.5">
-                              <p className="font-semibold text-slate-900">{log.actor}</p>
-                              {(log.device || log.ip) && (
-                                <p className="mt-0.5 text-[11px] text-slate-400">
-                                  {[log.device, log.ip].filter((v) => v && v !== '—').join(' · ') || '—'}
-                                </p>
-                              )}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3.5">
-                              <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
-                                {log.action}
-                              </span>
-                              {log.target && log.target !== '—' && (
-                                <p className="mt-1 font-mono text-[11px] text-slate-500">{log.target}</p>
-                              )}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3.5">
-                              <span
-                                className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
-                                  log.status === 'SUCCESS'
-                                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80'
-                                    : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/80'
-                                }`}
-                              >
-                                {log.code}
-                              </span>
-                            </td>
-                            <td className="max-w-xs px-4 py-3.5 text-slate-600">
-                              {log.detail || '—'}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3.5 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteLog(log.id)}
-                                disabled={isRowDeleting || clearingLogs}
-                                title="Delete log entry"
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-60"
-                              >
-                                {isRowDeleting ? (
-                                  <>
-                                    <span className="h-3 w-3 animate-spin rounded-full border-2 border-rose-500 border-t-transparent" />
-                                    Deleting...
-                                  </>
-                                ) : (
-                                  'Delete'
+                          return (
+                            <tr
+                              key={log.id}
+                              className={`transition ${
+                                isRowDeleting ? 'bg-rose-50/40 opacity-60' : 'hover:bg-slate-50/70'
+                              }`}
+                            >
+                              <td className="whitespace-nowrap px-4 py-3.5 text-slate-500">
+                                {new Date(log.createdAt).toLocaleString()}
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-3.5">
+                                <span
+                                  className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-semibold ring-1 ${catBadge}`}
+                                >
+                                  {log.category.replace('_', ' ')}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3.5">
+                                <p className="font-semibold text-slate-900">{log.actor}</p>
+                                {(log.device || log.ip) && (
+                                  <p className="mt-0.5 text-[11px] text-slate-400">
+                                    {[log.device, log.ip].filter((v) => v && v !== '—').join(' · ') || '—'}
+                                  </p>
                                 )}
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-3.5">
+                                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
+                                  {log.action}
+                                </span>
+                                {log.target && log.target !== '—' && (
+                                  <p className="mt-1 font-mono text-[11px] text-slate-500">{log.target}</p>
+                                )}
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-3.5">
+                                <span
+                                  className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                                    log.status === 'SUCCESS'
+                                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80'
+                                      : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/80'
+                                  }`}
+                                >
+                                  {log.code}
+                                </span>
+                              </td>
+                              <td className="max-w-xs px-4 py-3.5 text-slate-600">
+                                {log.detail || '—'}
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteLog(log.id)}
+                                  disabled={isRowDeleting || clearingLogs}
+                                  title="Delete log entry"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                  {isRowDeleting ? (
+                                    <>
+                                      <span className="h-3 w-3 animate-spin rounded-full border-2 border-rose-500 border-t-transparent" />
+                                      Deleting...
+                                    </>
+                                  ) : (
+                                    'Delete'
+                                  )}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Pagination Footer */}
+                  {(() => {
+                    const { page, pageSize, totalCount, totalPages, hasPrev, hasNext } = logPagination;
+                    const startItem = totalCount === 0 ? 0 : (page - 1) * pageSize + 1;
+                    const endItem = Math.min(page * pageSize, totalCount);
+
+                    const pageItems: (number | 'ellipsis-left' | 'ellipsis-right')[] = [];
+                    if (totalPages <= 7) {
+                      for (let i = 1; i <= totalPages; i++) pageItems.push(i);
+                    } else {
+                      pageItems.push(1);
+                      if (page > 3) pageItems.push('ellipsis-left');
+                      const start = Math.max(2, page - 1);
+                      const end = Math.min(totalPages - 1, page + 1);
+                      for (let i = start; i <= end; i++) pageItems.push(i);
+                      if (page < totalPages - 2) pageItems.push('ellipsis-right');
+                      pageItems.push(totalPages);
+                    }
+
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-4 py-3 text-xs">
+                        <div className="flex flex-wrap items-center gap-3 text-slate-600">
+                          <span>
+                            Showing{' '}
+                            <span className="font-semibold text-slate-900">
+                              {startItem}–{endItem}
+                            </span>{' '}
+                            of <span className="font-semibold text-slate-900">{totalCount}</span>{' '}
+                            {totalCount === 1 ? 'event' : 'events'}
+                          </span>
+                          <span className="hidden h-4 w-px bg-slate-200 sm:inline-block" />
+                          <label className="inline-flex items-center gap-1.5 text-slate-500">
+                            <span>Per page</span>
+                            <select
+                              value={logPageSize}
+                              disabled={logsLoading}
+                              onChange={(e) => {
+                                setLogPageSize(Number(e.target.value));
+                                setLogPage(1);
+                              }}
+                              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 disabled:opacity-60"
+                            >
+                              <option value={10}>10</option>
+                              <option value={20}>20</option>
+                              <option value={50}>50</option>
+                            </select>
+                          </label>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setLogPage((p) => Math.max(1, p - 1))}
+                            disabled={!hasPrev || logsLoading}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            ← Previous
+                          </button>
+
+                          <div className="hidden items-center gap-1 sm:flex">
+                            {pageItems.map((item) =>
+                              typeof item === 'number' ? (
+                                <button
+                                  key={item}
+                                  type="button"
+                                  disabled={logsLoading}
+                                  onClick={() => setLogPage(item)}
+                                  className={`min-w-[30px] rounded-lg px-2 py-1.5 text-center text-xs font-semibold transition ${
+                                    item === page
+                                      ? 'bg-emerald-600 text-white shadow-sm'
+                                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                                  } disabled:cursor-not-allowed disabled:opacity-60`}
+                                >
+                                  {item}
+                                </button>
+                              ) : (
+                                <span key={item} className="px-1.5 text-slate-400">
+                                  …
+                                </span>
+                              )
+                            )}
+                          </div>
+
+                          <span className="px-2 text-xs font-medium text-slate-500 sm:hidden">
+                            Page {page} / {totalPages}
+                          </span>
+
+                          <button
+                            type="button"
+                            onClick={() => setLogPage((p) => Math.min(totalPages, p + 1))}
+                            disabled={!hasNext || logsLoading}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            Next →
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </>
               )}
             </section>
           </div>

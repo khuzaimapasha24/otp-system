@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isAdminAuthenticated } from '@/lib/auth';
-import { clearAllActivityLogs, getRecentActivityLogs } from '@/lib/logs';
+import { clearAllActivityLogs, getPaginatedActivityLogs } from '@/lib/logs';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,9 +10,13 @@ export async function GET(req: NextRequest) {
   }
 
   const category = req.nextUrl.searchParams.get('category') || 'ALL';
-  const limit = Number(req.nextUrl.searchParams.get('limit') || 80);
-  const logs = await getRecentActivityLogs({ category, limit });
-  return NextResponse.json({ ok: true, logs });
+  const page = Number(req.nextUrl.searchParams.get('page') || 1);
+  const pageSize = Number(
+    req.nextUrl.searchParams.get('pageSize') || req.nextUrl.searchParams.get('limit') || 10
+  );
+
+  const { logs, pagination } = await getPaginatedActivityLogs({ category, page, pageSize });
+  return NextResponse.json({ ok: true, logs, pagination });
 }
 
 export async function DELETE(req: NextRequest) {

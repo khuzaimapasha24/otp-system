@@ -183,41 +183,110 @@ export async function addOtpLog(input: {
   });
 }
 
-export async function getRecentActivityLogs(options?: {
-  limit?: number;
+export interface PaginatedActivityLogs {
+  logs: ActivityLogEntry[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    totalCount: number;
+    totalPages: number;
+    hasPrev: boolean;
+    hasNext: boolean;
+  };
+}
+
+function mapDbRowToLog(row: Record<string, unknown>): ActivityLogEntry {
+  return {
+    id: String(row.id),
+    category: (row.category || 'OTP') as LogCategory,
+    actor: String(row.actor || 'System'),
+    target: String(row.target || '—'),
+    action: String(row.action || ''),
+    status: (row.status === 'FAILED' ? 'FAILED' : 'SUCCESS') as 'SUCCESS' | 'FAILED',
+    code: String(row.code || ''),
+    detail: row.detail ? String(row.detail) : undefined,
+    ip: row.ip ? String(row.ip) : undefined,
+    device: row.device ? String(row.device) : undefined,
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    expiresAt: new Date(String(row.expires_at)),
+  };
+}
+
+export async function getPaginatedActivityLogs(options?: {
+  page?: number;
+  pageSize?: number;
   category?: string;
-}): Promise<ActivityLogEntry[]> {
-  const limit = Math.min(100, Math.max(1, options?.limit || 80));
+}): Promise<PaginatedActivityLogs> {
+  const pageSize = Math.min(100, Math.max(1, Math.floor(Number(options?.pageSize) || 10)));
+  const requestedPage = Math.max(1, Math.floor(Number(options?.page) || 1));
   const category = options?.category && options.category !== 'ALL' ? options.category : null;
 
   const pool = await getDbPool();
   if (pool) {
+    const countRes = category
+      ? await pool.query(`SELECT COUNT(*)::int AS total FROM activity_logs WHERE category = $1`, [
+          category,
+        ])
+      : await pool.query(`SELECT COUNT(*)::int AS total FROM activity_logs`);
+
+    const totalCount = Number(countRes.rows[0]?.total || 0);
+    const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+    const page = Math.min(requestedPage, totalPages);
+    const offset = (page - 1) * pageSize;
+
     const { rows } = category
       ? await pool.query(
-          `SELECT * FROM activity_logs WHERE category = $1 ORDER BY created_at DESC LIMIT $2`,
-          [category, limit]
+          `SELECT * FROM activity_logs WHERE category = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+          [category, pageSize, offset]
         )
-      : await pool.query(`SELECT * FROM activity_logs ORDER BY created_at DESC LIMIT $1`, [limit]);
+      : await pool.query(
+          `SELECT * FROM activity_logs ORDER BY created_at DESC LIMIT $1 OFFSET $2`,
+          [pageSize, offset]
+        );
 
-    return rows.map((row) => ({
-      id: String(row.id),
-      category: (row.category || 'OTP') as LogCategory,
-      actor: String(row.actor || 'System'),
-      target: String(row.target || '—'),
-      action: String(row.action || ''),
-      status: (row.status === 'FAILED' ? 'FAILED' : 'SUCCESS') as 'SUCCESS' | 'FAILED',
-      code: String(row.code || ''),
-      detail: row.detail ? String(row.detail) : undefined,
-      ip: row.ip ? String(row.ip) : undefined,
-      device: row.device ? String(row.device) : undefined,
-      createdAt: new Date(row.created_at).toISOString(),
-      expiresAt: new Date(row.expires_at),
-    }));
+    return {
+      logs: rows.map((row) => mapDbRowToLog(row)),
+      pagination: {
+        page,
+        pageSize,
+        totalCount,
+        totalPages,
+        hasPrev: page > 1,
+        hasNext: page < totalPages,
+      },
+    };
   }
 
   const all = await readLocalLogs();
   const filtered = category ? all.filter((l) => l.category === category) : all;
-  return filtered.slice(0, limit);
+  const totalCount = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const page = Math.min(requestedPage, totalPages);
+  const offset = (page - 1) * pageSize;
+
+  return {
+    logs: filtered.slice(offset, offset + pageSize),
+    pagination: {
+      page,
+      pageSize,
+      totalCount,
+      totalPages,
+      hasPrev: page > 1,
+      hasNext: page < totalPages,
+    },
+  };
+}
+
+export async function getRecentActivityLogs(options?: {
+  limit?: number;
+  category?: string;
+}): Promise<ActivityLogEntry[]> {
+  const { logs } = await getPaginatedActivityLogs({
+    page: 1,
+    pageSize: options?.limit || 80,
+    category: options?.category,
+  });
+  return logs;
 }
 
 export async function deleteActivityLog(id: string): Promise<boolean> {
