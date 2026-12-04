@@ -8,6 +8,7 @@ let cleanupTimer = null;
 let unsubscribeState = null;
 let isPolling = false;
 let isPushingState = false;
+let pendingStatePush = false;
 
 async function ensureBridgeTables(pool) {
   await pool.query(`
@@ -70,7 +71,11 @@ async function upsertSessionState(pool, s) {
 }
 
 async function pushAllStates(pool, singleSnapshot) {
-  if (stopped || isPushingState) return;
+  if (stopped) return;
+  if (isPushingState) {
+    pendingStatePush = true;
+    return;
+  }
   isPushingState = true;
   try {
     // Always maintain a '__worker__' heartbeat row so web knows the worker is online
@@ -97,6 +102,10 @@ async function pushAllStates(pool, singleSnapshot) {
     console.warn('[BRIDGE] State sync warning:', err.message);
   } finally {
     isPushingState = false;
+    if (pendingStatePush && !stopped) {
+      pendingStatePush = false;
+      setImmediate(() => pushAllStates(pool));
+    }
   }
 }
 
