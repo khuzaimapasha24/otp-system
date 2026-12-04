@@ -315,10 +315,12 @@ export async function callWorker<T = Record<string, unknown>>(
 
   // Auto mode (optimal):
   // 1. Prefer Direct HTTP when a reachable WORKER_URL is configured (lowest latency, wakes Render, zero idle Neon queries).
-  // 2. Automatically fall back to Neon PostgreSQL bridge if HTTP is unavailable/unreachable.
+  // 2. Automatically fall back to Neon PostgreSQL bridge if HTTP is unavailable/unreachable (502/503/504).
   if (canUseHttp) {
     const httpRes = await fetchWorkerHttp<T>(envUrl, secret, path, options);
-    if (httpRes.ok || httpRes.status !== 503) {
+    const isHttpGatewayError =
+      httpRes.status === 502 || httpRes.status === 503 || httpRes.status === 504;
+    if (httpRes.ok || !isHttpGatewayError) {
       return httpRes;
     }
 
