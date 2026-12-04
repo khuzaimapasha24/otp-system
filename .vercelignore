@@ -1,0 +1,8 @@
+whatsapp-worker/
+sdk/
+node_modules/
+.git/
+*.log
+start-*
+stop-*
+render.yaml
