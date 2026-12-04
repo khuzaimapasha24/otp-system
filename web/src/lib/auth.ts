@@ -6,10 +6,13 @@ export const SESSION_COOKIE_NAME = 'otp_user_session';
 // Keep alias for backward compatibility
 export const ADMIN_COOKIE_NAME = SESSION_COOKIE_NAME;
 
+export type UserRole = 'admin' | 'user';
+
 export interface SessionUser {
   id: string;
   name: string;
   email: string;
+  role?: UserRole;
   loginAt?: number;
 }
 
@@ -35,6 +38,7 @@ export function createSessionToken(user: SessionUser): string {
       id: user.id,
       name: user.name,
       email: user.email,
+      role: user.role || 'user',
       iat: Date.now(),
     })
   ).toString('base64url');
@@ -65,6 +69,7 @@ export function verifySessionToken(token: string | undefined): SessionUser | nul
       id?: string;
       name?: string;
       email?: string;
+      role?: UserRole;
       iat?: number;
     };
     if (!decoded.id || !decoded.email || !decoded.iat) return null;
@@ -75,6 +80,7 @@ export function verifySessionToken(token: string | undefined): SessionUser | nul
       id: decoded.id,
       name: decoded.name || decoded.email.split('@')[0],
       email: decoded.email,
+      role: decoded.role === 'admin' ? 'admin' : 'user',
       loginAt: decoded.iat,
     };
   } catch {

@@ -8,10 +8,17 @@ import {
   useMultiFileAuthState,
 } from '@whiskeysockets/baileys';
 
-const LOCAL_AUTH_DIR = path.resolve(process.cwd(), 'auth_info');
+const LOCAL_AUTH_ROOT = path.resolve(process.cwd(), 'auth_info');
 
 let pgPool = null;
 let tableReady = false;
+
+export function sanitizeSessionId(raw) {
+  const cleaned = String(raw || 'default')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_');
+  return cleaned || 'default';
+}
 
 export async function getPgPool() {
   const connectionString = process.env.DATABASE_URL?.trim();
@@ -22,7 +29,7 @@ export async function getPgPool() {
       connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
     pgPool = new Pool({
       connectionString,
-      max: 5,
+      max: 8,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,
       ssl: isLocal ? false : { rejectUnauthorized: false },
@@ -32,10 +39,25 @@ export async function getPgPool() {
   if (!tableReady) {
     await pgPool.query(`
       CREATE TABLE IF NOT EXISTS wa_auth (
-        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL DEFAULT 'default',
+        id TEXT NOT NULL,
         data TEXT NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (session_id, id)
       );
+      ALTER TABLE wa_auth ADD COLUMN IF NOT EXISTS session_id TEXT NOT NULL DEFAULT 'default';
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'wa_auth'::regclass
+            AND contype = 'p'
+            AND array_length(conkey, 1) = 1
+        ) THEN
+          ALTER TABLE wa_auth DROP CONSTRAINT wa_auth_pkey;
+          ALTER TABLE wa_auth ADD PRIMARY KEY (session_id, id);
+        END IF;
+      END $$;
     `);
     tableReady = true;
   }
@@ -44,27 +66,51 @@ export async function getPgPool() {
 }
 
 /**
- * Loads Baileys Auth State from Neon PostgreSQL (so WhatsApp stays logged in
- * even if the free Render / HF container restarts).
- * Falls back to local ./auth_info folder if DATABASE_URL is not configured.
+ * Lists all session IDs that already have persisted WhatsApp credentials.
  */
-export async function loadAuthState() {
+export async function listStoredSessionIds() {
+  const pool = await getPgPool();
+  if (pool) {
+    const { rows } = await pool.query(
+      `SELECT DISTINCT session_id FROM wa_auth WHERE id = 'creds'`
+    );
+    return rows.map((r) => String(r.session_id));
+  }
+
+  try {
+    const entries = await fs.readdir(LOCAL_AUTH_ROOT, { withFileTypes: true });
+    return entries.filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Loads Baileys Auth State scoped to a specific sessionId (user ID).
+ */
+export async function loadAuthState(rawSessionId = 'default') {
+  const sessionId = sanitizeSessionId(rawSessionId);
   const pool = await getPgPool();
 
   if (!pool) {
-    const { state, saveCreds } = await useMultiFileAuthState(LOCAL_AUTH_DIR);
+    const sessionDir = path.join(LOCAL_AUTH_ROOT, sessionId);
+    const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
     return {
+      sessionId,
       state,
       saveCreds,
       storageMode: 'local-file',
       clearState: async () => {
-        await fs.rm(LOCAL_AUTH_DIR, { recursive: true, force: true });
+        await fs.rm(sessionDir, { recursive: true, force: true });
       },
     };
   }
 
   const readData = async (id) => {
-    const { rows } = await pool.query('SELECT data FROM wa_auth WHERE id = $1', [id]);
+    const { rows } = await pool.query(
+      'SELECT data FROM wa_auth WHERE session_id = $1 AND id = $2',
+      [sessionId, id]
+    );
     if (!rows[0]?.data) return null;
     return JSON.parse(rows[0].data, BufferJSON.reviver);
   };
@@ -72,16 +118,17 @@ export async function loadAuthState() {
   const writeData = async (id, data) => {
     const serialized = JSON.stringify(data, BufferJSON.replacer);
     await pool.query(
-      `INSERT INTO wa_auth (id, data, updated_at)
-       VALUES ($1, $2, NOW())
-       ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
-      [id, serialized]
+      `INSERT INTO wa_auth (session_id, id, data, updated_at)
+       VALUES ($1, $2, $3, NOW())
+       ON CONFLICT (session_id, id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+      [sessionId, id, serialized]
     );
   };
 
   const creds = (await readData('creds')) || initAuthCreds();
 
   return {
+    sessionId,
     storageMode: 'neon-postgres',
     state: {
       creds,
@@ -91,8 +138,8 @@ export async function loadAuthState() {
           if (!ids.length) return result;
           const keys = ids.map((id) => `${type}-${id}`);
           const { rows } = await pool.query(
-            'SELECT id, data FROM wa_auth WHERE id = ANY($1::text[])',
-            [keys]
+            'SELECT id, data FROM wa_auth WHERE session_id = $1 AND id = ANY($2::text[])',
+            [sessionId, keys]
           );
           const rowMap = new Map(rows.map((r) => [r.id, r.data]));
 
@@ -126,16 +173,19 @@ export async function loadAuthState() {
             const ids = upserts.map((u) => u[0]);
             const payloads = upserts.map((u) => u[1]);
             await pool.query(
-              `INSERT INTO wa_auth (id, data, updated_at)
-               SELECT u.id, u.data, NOW()
-               FROM UNNEST($1::text[], $2::text[]) AS u(id, data)
-               ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
-              [ids, payloads]
+              `INSERT INTO wa_auth (session_id, id, data, updated_at)
+               SELECT $1, u.id, u.data, NOW()
+               FROM UNNEST($2::text[], $3::text[]) AS u(id, data)
+               ON CONFLICT (session_id, id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+              [sessionId, ids, payloads]
             );
           }
 
           if (deletes.length > 0) {
-            await pool.query('DELETE FROM wa_auth WHERE id = ANY($1::text[])', [deletes]);
+            await pool.query(
+              'DELETE FROM wa_auth WHERE session_id = $1 AND id = ANY($2::text[])',
+              [sessionId, deletes]
+            );
           }
         },
       },
@@ -144,7 +194,7 @@ export async function loadAuthState() {
       await writeData('creds', creds);
     },
     clearState: async () => {
-      await pool.query('DELETE FROM wa_auth');
+      await pool.query('DELETE FROM wa_auth WHERE session_id = $1', [sessionId]);
     },
   };
 }

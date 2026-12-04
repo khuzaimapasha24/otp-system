@@ -19,11 +19,14 @@ async function ensureSchema(pool: Pool): Promise<void> {
       email TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL,
       password_salt TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
 
     CREATE TABLE IF NOT EXISTS api_keys (
       id TEXT PRIMARY KEY,
+      owner_id TEXT,
       name TEXT NOT NULL,
       brand_name TEXT NOT NULL,
       key_prefix TEXT NOT NULL,
@@ -37,6 +40,8 @@ async function ensureSchema(pool: Pool): Promise<void> {
       last_used_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS owner_id TEXT;
+    CREATE INDEX IF NOT EXISTS idx_api_keys_owner ON api_keys (owner_id);
 
     CREATE TABLE IF NOT EXISTS otps (
       request_id TEXT PRIMARY KEY,

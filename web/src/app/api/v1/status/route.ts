@@ -28,10 +28,14 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const worker = await callWorker<{ connected?: boolean; status?: string }>('/status', {
-    method: 'GET',
-    timeoutMs: 10000,
-  });
+  const sessionId = caller.project.ownerId || caller.userId || 'default';
+  const worker = await callWorker<{ connected?: boolean; status?: string }>(
+    `/status?sessionId=${encodeURIComponent(sessionId)}`,
+    {
+      method: 'GET',
+      timeoutMs: 10000,
+    }
+  );
 
   return jsonWithCors(
     req,

@@ -7,12 +7,33 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function getBridgeWorkerState() {
+async function getBridgeWorkerOnline(): Promise<{
+  pool: NonNullable<Awaited<ReturnType<typeof getDbPool>>>;
+  isFresh: boolean;
+} | null> {
   const pool = await getDbPool();
   if (!pool) return null;
 
   const { rows } = await pool.query(
+    `SELECT EXTRACT(EPOCH FROM (NOW() - heartbeat_at)) AS age_seconds
+     FROM wa_worker_state
+     WHERE id IN ('__worker__', 'primary')
+     ORDER BY heartbeat_at DESC
+     LIMIT 1`
+  );
+
+  if (!rows[0]) return null;
+  const ageSeconds = Number(rows[0].age_seconds ?? 9999);
+  return { pool, isFresh: ageSeconds <= WORKER_HEARTBEAT_TTL_SECONDS };
+}
+
+async function getBridgeSessionState(
+  pool: NonNullable<Awaited<ReturnType<typeof getDbPool>>>,
+  sessionId: string
+) {
+  const { rows } = await pool.query(
     `SELECT
+       id,
        status,
        connected,
        qr_data_url,
@@ -20,40 +41,49 @@ async function getBridgeWorkerState() {
        storage_mode,
        last_error,
        queue_length,
-       heartbeat_at,
-       EXTRACT(EPOCH FROM (NOW() - heartbeat_at)) AS age_seconds
+       heartbeat_at
      FROM wa_worker_state
-     WHERE id = 'primary'
-     LIMIT 1`
+     WHERE id = $1
+     LIMIT 1`,
+    [sessionId]
   );
 
   if (!rows[0]) return null;
   const row = rows[0];
-  const ageSeconds = Number(row.age_seconds ?? 9999);
-  const isFresh = ageSeconds <= WORKER_HEARTBEAT_TTL_SECONDS;
-
   return {
-    pool,
-    isFresh,
-    ageSeconds,
-    state: {
-      status: String(row.status || 'DISCONNECTED'),
-      connected: Boolean(row.connected),
-      qrDataUrl: row.status === 'WAITING_QR' ? (row.qr_data_url || null) : null,
-      user: row.user_json || null,
-      storageMode: row.storage_mode || 'neon-postgres',
-      lastError: row.last_error || null,
-      queueLength: Number(row.queue_length || 0),
-      timestamp: row.heartbeat_at ? new Date(row.heartbeat_at).toISOString() : new Date().toISOString(),
-    },
+    sessionId: String(row.id),
+    status: String(row.status || 'DISCONNECTED'),
+    connected: Boolean(row.connected),
+    qrDataUrl: row.status === 'WAITING_QR' ? (row.qr_data_url || null) : null,
+    user: row.user_json || null,
+    storageMode: row.storage_mode || 'neon-postgres',
+    lastError: row.last_error || null,
+    queueLength: Number(row.queue_length || 0),
+    timestamp: row.heartbeat_at ? new Date(row.heartbeat_at).toISOString() : new Date().toISOString(),
   };
+}
+
+function extractSessionId(path: string, body?: unknown): string {
+  const bodySid =
+    body && typeof body === 'object' && 'sessionId' in body
+      ? String((body as { sessionId?: string }).sessionId || '')
+      : '';
+  if (bodySid) return bodySid;
+
+  const qIdx = path.indexOf('?');
+  if (qIdx !== -1) {
+    const params = new URLSearchParams(path.slice(qIdx + 1));
+    const qSid = params.get('sessionId');
+    if (qSid) return qSid;
+  }
+  return 'default';
 }
 
 async function callViaNeonBridge<T>(
   path: string,
   options: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number }
 ): Promise<{ handled: boolean; ok: boolean; status: number; data: T & { error?: string } }> {
-  const bridge = await getBridgeWorkerState().catch(() => null);
+  const bridge = await getBridgeWorkerOnline().catch(() => null);
   if (!bridge || !bridge.isFresh) {
     return {
       handled: false,
@@ -63,22 +93,56 @@ async function callViaNeonBridge<T>(
     };
   }
 
-  if (path === '/status' && (options.method || 'GET') === 'GET') {
+  const basePath = path.split('?')[0];
+  const sessionId = extractSessionId(path, options.body);
+
+  if (basePath === '/sessions' && (options.method || 'GET') === 'GET') {
+    const { rows } = await bridge.pool.query(
+      `SELECT id, status, connected, qr_data_url, user_json, storage_mode, last_error, queue_length, heartbeat_at
+       FROM wa_worker_state
+       WHERE id NOT IN ('__worker__', 'primary')
+       ORDER BY heartbeat_at DESC`
+    );
+    const sessions = rows.map((row) => ({
+      sessionId: String(row.id),
+      status: String(row.status || 'DISCONNECTED'),
+      connected: Boolean(row.connected),
+      qrDataUrl: null,
+      user: row.user_json || null,
+      storageMode: row.storage_mode || 'neon-postgres',
+      lastError: row.last_error || null,
+      queueLength: Number(row.queue_length || 0),
+      timestamp: row.heartbeat_at ? new Date(row.heartbeat_at).toISOString() : new Date().toISOString(),
+    }));
     return {
       handled: true,
       ok: true,
       status: 200,
-      data: bridge.state as unknown as T & { error?: string },
+      data: { ok: true, sessions } as unknown as T & { error?: string },
     };
   }
 
-  const jobTypeMap: Record<string, 'SEND' | 'LOGOUT' | 'RECONNECT'> = {
+  if (basePath === '/status' && (options.method || 'GET') === 'GET') {
+    const existing = await getBridgeSessionState(bridge.pool, sessionId);
+    if (existing) {
+      return {
+        handled: true,
+        ok: true,
+        status: 200,
+        data: existing as unknown as T & { error?: string },
+      };
+    }
+    // New session: fall through to enqueue a STATUS job so the worker starts this user's session
+  }
+
+  const jobTypeMap: Record<string, 'SEND' | 'LOGOUT' | 'RECONNECT' | 'STATUS'> = {
     '/send': 'SEND',
     '/logout': 'LOGOUT',
     '/reconnect': 'RECONNECT',
+    '/status': 'STATUS',
   };
 
-  const jobType = jobTypeMap[path];
+  const jobType = jobTypeMap[basePath];
   if (!jobType) {
     return {
       handled: false,
@@ -88,20 +152,26 @@ async function callViaNeonBridge<T>(
     };
   }
 
-  // Fast fail for /send if WhatsApp is not connected right now
-  if (jobType === 'SEND' && !bridge.state.connected) {
-    return {
-      handled: true,
-      ok: false,
-      status: 503,
-      data: {
-        error: 'WhatsApp is not connected. Please scan the QR code from the dashboard first.',
-      } as T & { error?: string },
-    };
+  // Fast fail for /send if this session's WhatsApp is not connected right now
+  if (jobType === 'SEND') {
+    const sessionState = await getBridgeSessionState(bridge.pool, sessionId);
+    if (sessionState && !sessionState.connected) {
+      return {
+        handled: true,
+        ok: false,
+        status: 503,
+        data: {
+          error: 'WhatsApp is not connected for this account. Please scan the QR code from your Overview page first.',
+        } as T & { error?: string },
+      };
+    }
   }
 
   const jobId = crypto.randomUUID();
-  const payload = options.body || {};
+  const payload = {
+    ...(options.body && typeof options.body === 'object' ? options.body : {}),
+    sessionId,
+  };
 
   await bridge.pool.query(
     `INSERT INTO wa_jobs (id, type, payload, status)
@@ -164,8 +234,9 @@ async function fetchWorkerHttp<T>(
   path: string,
   options: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number }
 ): Promise<{ ok: boolean; status: number; data: T & { error?: string } }> {
+  const defaultTimeout = Math.max(5000, Number(process.env.WORKER_HTTP_TIMEOUT_MS || 25000));
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 20000);
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? defaultTimeout);
 
   try {
     const res = await fetch(`${baseUrl}${path}`, {
@@ -181,7 +252,10 @@ async function fetchWorkerHttp<T>(
 
     const data = (await res.json().catch(() => ({}))) as T & { error?: string };
     if (!res.ok && !data.error) {
-      data.error = `WhatsApp worker returned HTTP ${res.status}.`;
+      data.error =
+        res.status === 401
+          ? 'Worker authentication failed. Ensure WORKER_SECRET matches on both Web and Worker.'
+          : `WhatsApp worker returned HTTP ${res.status}.`;
     }
     return { ok: res.ok, status: res.status, data };
   } catch (err) {
@@ -191,7 +265,7 @@ async function fetchWorkerHttp<T>(
       status: 503,
       data: {
         error: isAbort
-          ? 'WhatsApp worker timed out. Please retry in a few seconds.'
+          ? 'WhatsApp worker timed out (it may be waking up). Please retry in a few seconds.'
           : 'Unable to reach the WhatsApp worker. Make sure the worker is running.',
       } as T & { error?: string },
     };
@@ -204,28 +278,69 @@ export async function callWorker<T = Record<string, unknown>>(
   path: string,
   options: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number } = {}
 ): Promise<{ ok: boolean; status: number; data: T & { error?: string } }> {
-  // Primary: Direct Neon PostgreSQL bridge (zero tunnel, zero 502, works behind any firewall)
+  const transport = (process.env.WORKER_TRANSPORT || 'auto').trim().toLowerCase();
+  const envUrl = (process.env.WORKER_URL || '').trim().replace(/\/+$/, '');
+  const secret = (process.env.WORKER_SECRET || '').trim();
+  const isLocalUrl = envUrl.includes('localhost') || envUrl.includes('127.0.0.1');
+  const canUseHttp = Boolean(envUrl) && !(Boolean(process.env.VERCEL) && isLocalUrl);
+
+  // Explicit Neon Bridge mode
+  if (transport === 'bridge') {
+    const bridgeRes = await callViaNeonBridge<T>(path, options);
+    if (bridgeRes.handled) {
+      return { ok: bridgeRes.ok, status: bridgeRes.status, data: bridgeRes.data };
+    }
+    return {
+      ok: false,
+      status: 503,
+      data: {
+        error: 'WhatsApp worker bridge is offline. Ensure the worker is running with ENABLE_NEON_BRIDGE=true.',
+      } as T & { error?: string },
+    };
+  }
+
+  // Explicit Direct HTTP mode (recommended for Render / cloud deployments)
+  if (transport === 'http') {
+    if (!canUseHttp) {
+      return {
+        ok: false,
+        status: 503,
+        data: {
+          error: 'WORKER_URL is not configured for remote HTTP requests.',
+        } as T & { error?: string },
+      };
+    }
+    return fetchWorkerHttp<T>(envUrl, secret, path, options);
+  }
+
+  // Auto mode (optimal):
+  // 1. Prefer Direct HTTP when a reachable WORKER_URL is configured (lowest latency, wakes Render, zero idle Neon queries).
+  // 2. Automatically fall back to Neon PostgreSQL bridge if HTTP is unavailable/unreachable.
+  if (canUseHttp) {
+    const httpRes = await fetchWorkerHttp<T>(envUrl, secret, path, options);
+    if (httpRes.ok || httpRes.status !== 503) {
+      return httpRes;
+    }
+
+    const bridgeRes = await callViaNeonBridge<T>(path, options);
+    if (bridgeRes.handled) {
+      return { ok: bridgeRes.ok, status: bridgeRes.status, data: bridgeRes.data };
+    }
+
+    return httpRes;
+  }
+
+  // No remote WORKER_URL configured (e.g., Vercel talking to a local worker via Neon Bridge)
   const bridgeRes = await callViaNeonBridge<T>(path, options);
   if (bridgeRes.handled) {
     return { ok: bridgeRes.ok, status: bridgeRes.status, data: bridgeRes.data };
   }
 
-  // Fallback: Direct HTTP WORKER_URL if configured (e.g., local dev or dedicated cloud worker)
-  const envUrl = (process.env.WORKER_URL || '').trim().replace(/\/+$/, '');
-  const isLocalOnlyOnVercel =
-    Boolean(process.env.VERCEL) &&
-    (!envUrl || envUrl.includes('localhost') || envUrl.includes('127.0.0.1'));
-
-  if (!envUrl || isLocalOnlyOnVercel) {
-    return {
-      ok: false,
-      status: 503,
-      data: {
-        error: 'WhatsApp worker is offline. Make sure the local WhatsApp worker is running.',
-      } as T & { error?: string },
-    };
-  }
-
-  const secret = (process.env.WORKER_SECRET || '').trim();
-  return fetchWorkerHttp<T>(envUrl, secret, path, options);
+  return {
+    ok: false,
+    status: 503,
+    data: {
+      error: 'WhatsApp worker is offline. Configure WORKER_URL (Render) or start the local worker.',
+    } as T & { error?: string },
+  };
 }
