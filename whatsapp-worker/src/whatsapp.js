@@ -60,17 +60,36 @@ class WhatsAppSession {
   }
 
   getStatus() {
+    const isActuallyConnected = this.status === 'CONNECTED' && Boolean(this.sock);
     return {
       sessionId: this.sessionId,
-      status: this.status,
-      connected: this.status === 'CONNECTED',
+      status: isActuallyConnected ? 'CONNECTED' : this.status === 'CONNECTED' ? 'DISCONNECTED' : this.status,
+      connected: isActuallyConnected,
       qrDataUrl: this.status === 'WAITING_QR' ? this.qrDataUrl : null,
-      user: this.user,
+      user: isActuallyConnected ? this.user : null,
       storageMode: this.storageMode,
       lastError: this.lastError,
       queueLength: this.sendQueue.length,
       timestamp: new Date().toISOString(),
     };
+  }
+
+  cleanupSocket(targetSock = this.sock) {
+    if (!targetSock) return;
+    if (this.sock === targetSock) {
+      this.sock = null;
+    }
+    try {
+      targetSock.ev?.removeAllListeners?.('connection.update');
+      targetSock.ev?.removeAllListeners?.('creds.update');
+    } catch {
+      // ignore
+    }
+    try {
+      targetSock.end?.(undefined);
+    } catch {
+      // ignore socket close errors
+    }
   }
 
   async start() {
@@ -82,6 +101,9 @@ class WhatsAppSession {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+
+    // Always close and detach any previous socket before opening a new one
+    this.cleanupSocket(this.sock);
 
     try {
       this.status = 'INITIALIZING';
@@ -117,6 +139,7 @@ class WhatsAppSession {
       this.sock = sock;
 
       sock.ev.on('creds.update', async () => {
+        if (this.sock !== sock) return;
         try {
           await saveCreds();
         } catch (err) {
@@ -126,6 +149,9 @@ class WhatsAppSession {
       });
 
       sock.ev.on('connection.update', async (update) => {
+        // Ignore events from any superseded/stale socket so it cannot wipe out a live session
+        if (this.sock !== sock) return;
+
         const { connection, lastDisconnect, qr } = update;
 
         if (qr) {
@@ -169,7 +195,7 @@ class WhatsAppSession {
           const statusCode = lastDisconnect?.error?.output?.statusCode;
           const reason = lastDisconnect?.error?.message || `Code ${statusCode ?? 'unknown'}`;
 
-          this.sock = null;
+          this.cleanupSocket(sock);
           this.qr = null;
           this.qrDataUrl = null;
           this.user = null;
@@ -241,9 +267,9 @@ class WhatsAppSession {
 
     try {
       if (this.sock) {
-        await this.sock.logout().catch(() => {});
-        this.sock.end?.(undefined);
-        this.sock = null;
+        const activeSock = this.sock;
+        await activeSock.logout().catch(() => {});
+        this.cleanupSocket(activeSock);
       }
     } finally {
       if (this.clearAuthState) {
@@ -260,14 +286,11 @@ class WhatsAppSession {
   }
 
   async reconnect() {
-    if (this.sock) {
-      try {
-        this.sock.end?.(undefined);
-      } catch {
-        // ignore socket close errors
-      }
-      this.sock = null;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
+    this.cleanupSocket(this.sock);
     this.reconnectAttempt = 0;
     await this.start();
   }
@@ -285,14 +308,7 @@ class WhatsAppSession {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    if (this.sock) {
-      try {
-        this.sock.end?.(undefined);
-      } catch {
-        // ignore socket close errors
-      }
-      this.sock = null;
-    }
+    this.cleanupSocket(this.sock);
   }
 
   enqueueSend(phone, message) {
