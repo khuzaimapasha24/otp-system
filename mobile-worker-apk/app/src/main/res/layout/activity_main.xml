@@ -190,7 +190,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="v2.0.0 • Private Cloud Server"
+                android:text="v2.0.1 • Unkillable 24/7 Server"
                 android:textColor="#94A3B8"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -1162,13 +1162,14 @@
                         android:textSize="11sp" />
 
                     <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/swHideRecents"
+                        android:id="@+id/swBackgroundServer"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
-                        android:text="Recents-Shield (Hide from Clear All while running)"
-                        android:textColor="#E2E8F0"
-                        android:textSize="12sp" />
+                        android:text="Run 24/7 Background Server (Keep alive when closed)"
+                        android:textColor="#6EE7B7"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/swAutoStart"

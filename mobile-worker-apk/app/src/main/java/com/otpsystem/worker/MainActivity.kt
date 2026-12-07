@@ -139,7 +139,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnNotifFix: Button
     private lateinit var btnCheckUpdates: Button
     private lateinit var btnOemAutoStart: Button
-    private lateinit var swHideRecents: SwitchCompat
+    private lateinit var swBackgroundServer: SwitchCompat
     private lateinit var tvOtaStatus: TextView
     private lateinit var swAutoStart: SwitchCompat
     private lateinit var tvAccountName: TextView
@@ -230,12 +230,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun syncRecentsShield(protect: Boolean) {
+        // Manifest android:excludeFromRecents="true" permanently protects the app from OEM Recents Clear-All;
+        // enforce it on appTasks as well for belt-and-suspenders safety.
         try {
-            val cfg = WorkerConfig.load(this)
-            val shouldHide = protect && cfg.hideFromRecents
             val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             am.appTasks.forEach { task ->
-                task.setExcludeFromRecents(shouldHide)
+                task.setExcludeFromRecents(true)
             }
         } catch (_: Exception) {}
     }
@@ -333,7 +333,7 @@ class MainActivity : AppCompatActivity() {
         btnNotifFix = findViewById(R.id.btnNotifFix)
         btnCheckUpdates = findViewById(R.id.btnCheckUpdates)
         btnOemAutoStart = findViewById(R.id.btnOemAutoStart)
-        swHideRecents = findViewById(R.id.swHideRecents)
+        swBackgroundServer = findViewById(R.id.swBackgroundServer)
         tvOtaStatus = findViewById(R.id.tvOtaStatus)
         swAutoStart = findViewById(R.id.swAutoStart)
         tvAccountName = findViewById(R.id.tvAccountName)
@@ -607,7 +607,7 @@ class MainActivity : AppCompatActivity() {
         tvVersionSubtitle.text = "v${BuildConfig.VERSION_NAME} • Worker: ${cfg.workerVersion}"
         etDeviceName.setText(cfg.deviceName)
         swAutoStart.isChecked = cfg.autoStart
-        swHideRecents.isChecked = cfg.hideFromRecents
+        swBackgroundServer.isChecked = cfg.shouldRun
         swNotifyLogs.isChecked = cfg.notifyActivityLogs
         swNotifyFailedOnly.isChecked = cfg.notifyFailedOnly
         swNotifyFailedOnly.isEnabled = cfg.notifyActivityLogs
@@ -624,7 +624,7 @@ class MainActivity : AppCompatActivity() {
         val updated = base.copy(
             deviceName = etDeviceName.text.toString().trim().ifEmpty { base.deviceName },
             autoStart = swAutoStart.isChecked,
-            hideFromRecents = swHideRecents.isChecked,
+            hideFromRecents = true,
             notifyActivityLogs = swNotifyLogs.isChecked,
             notifyFailedOnly = swNotifyFailedOnly.isChecked,
             notifyAppUpdates = swNotifyUpdates.isChecked
@@ -698,35 +698,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
         swAutoStart.setOnCheckedChangeListener(prefListener)
-        swHideRecents.setOnCheckedChangeListener(prefListener)
         swNotifyLogs.setOnCheckedChangeListener(prefListener)
         swNotifyFailedOnly.setOnCheckedChangeListener(prefListener)
         swNotifyUpdates.setOnCheckedChangeListener(prefListener)
 
+        swBackgroundServer.setOnCheckedChangeListener { _, isChecked ->
+            if (bindingConfigUi) return@setOnCheckedChangeListener
+            setBackgroundServerRunning(isChecked)
+        }
+
         btnToggleWorker.setOnClickListener {
             val cfg = WorkerConfig.load(this)
-            if (workerOnline || cfg.shouldRun) {
-                WorkerConfig.recordServerStop(this)
-                syncRecentsShield(false)
-                val stopIntent = Intent(this, WorkerForegroundService::class.java).apply {
-                    action = WorkerForegroundService.ACTION_STOP
-                }
-                startService(stopIntent)
-                Toast.makeText(this, "Stopping 24/7 server & releasing leader lease...", Toast.LENGTH_SHORT).show()
-            } else {
-                val saved = saveConfigFromUi()
-                if (!saved.isLoggedIn()) {
-                    syncAuthGateUi()
-                    return@setOnClickListener
-                }
-                WorkerConfig.recordServerStart(this)
-                syncRecentsShield(true)
-                val startIntent = Intent(this, WorkerForegroundService::class.java).apply {
-                    action = WorkerForegroundService.ACTION_START
-                }
-                ContextCompat.startForegroundService(this, startIntent)
-                Toast.makeText(this, "Starting 24/7 Mobile OTP Server...", Toast.LENGTH_SHORT).show()
-            }
+            val currentlyOn = workerOnline || cfg.shouldRun
+            setBackgroundServerRunning(!currentlyOn)
         }
 
         btnBatteryFix.setOnClickListener { requestIgnoreBatteryOptimizations() }
@@ -746,6 +730,41 @@ class MainActivity : AppCompatActivity() {
                 tvLogs.text = "Logs cleared."
             } catch (_: Exception) {}
         }
+    }
+
+    private fun setBackgroundServerRunning(enable: Boolean) {
+        if (!enable) {
+            WorkerConfig.recordServerStop(this)
+            bindingConfigUi = true
+            swBackgroundServer.isChecked = false
+            bindingConfigUi = false
+            val stopIntent = Intent(this, WorkerForegroundService::class.java).apply {
+                action = WorkerForegroundService.ACTION_STOP
+            }
+            try {
+                startService(stopIntent)
+            } catch (_: Exception) {}
+            Toast.makeText(this, "24/7 Background Server stopped.", Toast.LENGTH_SHORT).show()
+        } else {
+            val saved = saveConfigFromUi()
+            if (!saved.isLoggedIn()) {
+                bindingConfigUi = true
+                swBackgroundServer.isChecked = false
+                bindingConfigUi = false
+                syncAuthGateUi()
+                return
+            }
+            WorkerConfig.recordServerStart(this)
+            bindingConfigUi = true
+            swBackgroundServer.isChecked = true
+            bindingConfigUi = false
+            val startIntent = Intent(this, WorkerForegroundService::class.java).apply {
+                action = WorkerForegroundService.ACTION_START
+            }
+            ContextCompat.startForegroundService(this, startIntent)
+            Toast.makeText(this, "24/7 Background Server ON — safe to close app!", Toast.LENGTH_SHORT).show()
+        }
+        updateBatteryButtonState()
     }
 
     private fun refreshActivityLogs(force: Boolean = false) {
@@ -1150,11 +1169,14 @@ class MainActivity : AppCompatActivity() {
         val coreLine = "Server Readiness: $readyCount/3" +
             (if (!exactAlarmOk) " • Tap Settings to allow Exact Alarms!" else " • All Core Shields ON ✓")
         val shieldLine = if (cfg.shouldRun) {
-            "Server Uptime: $totalUptimeStr • Recents-Shield: ${if (cfg.hideFromRecents) "ON" else "OFF"}"
+            "Server Uptime: $totalUptimeStr • Clear-All Shield: PERMANENT ✓"
         } else {
-            "Recents-Shield: ${if (cfg.hideFromRecents) "Ready" else "Disabled"} • Quick Tile available"
+            "Clear-All Shield: PERMANENT ✓ • Turn ON 24/7 Server to start"
         }
         tvHomeHealthSummary.text = "• $coreLine\n• $shieldLine\n• $revivalLine"
+        bindingConfigUi = true
+        swBackgroundServer.isChecked = cfg.shouldRun
+        bindingConfigUi = false
     }
 
     private fun requestNotificationPermissionIfNeeded() {

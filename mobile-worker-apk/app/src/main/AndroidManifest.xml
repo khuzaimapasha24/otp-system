@@ -21,10 +21,13 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.OtpWorker">
 
+        <!-- Static excludeFromRecents=true prevents Infinix XOS / MIUI / Samsung Clear-All from ever force-stopping the 24/7 server -->
         <activity
             android:name=".MainActivity"
+            android:excludeFromRecents="true"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
