@@ -57,8 +57,10 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
 
@@ -67,6 +69,24 @@
             android:name=".WorkerRestartReceiver"
             android:enabled="true"
             android:exported="false" />
+
+        <!-- Restores ongoing server notification immediately if dismissed on Android 14-16 -->
+        <receiver
+            android:name=".NotificationDeleteReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <!-- Android Quick Settings Tile ("OTP Server") -->
+        <service
+            android:name=".WorkerTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_worker"
+            android:label="OTP Server"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"

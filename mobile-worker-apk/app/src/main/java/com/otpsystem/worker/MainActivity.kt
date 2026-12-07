@@ -3,6 +3,7 @@ package com.otpsystem.worker
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.app.AlarmManager
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
@@ -36,6 +37,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -119,9 +121,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swNotifyLogs: SwitchCompat
     private lateinit var swNotifyFailedOnly: SwitchCompat
     private lateinit var swNotifyUpdates: SwitchCompat
+    private lateinit var tvReadinessScore: TextView
     private lateinit var btnBatteryFix: Button
+    private lateinit var btnExactAlarmFix: Button
+    private lateinit var btnNotifFix: Button
     private lateinit var btnCheckUpdates: Button
     private lateinit var btnOemAutoStart: Button
+    private lateinit var swHideRecents: SwitchCompat
     private lateinit var tvOtaStatus: TextView
     private lateinit var swAutoStart: SwitchCompat
     private lateinit var etDeviceName: EditText
@@ -206,9 +212,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncRecentsShield(protect: Boolean) {
         try {
+            val cfg = WorkerConfig.load(this)
+            val shouldHide = protect && cfg.hideFromRecents
             val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             am.appTasks.forEach { task ->
-                task.setExcludeFromRecents(protect)
+                task.setExcludeFromRecents(shouldHide)
             }
         } catch (_: Exception) {}
     }
@@ -289,9 +297,13 @@ class MainActivity : AppCompatActivity() {
         swNotifyLogs = findViewById(R.id.swNotifyLogs)
         swNotifyFailedOnly = findViewById(R.id.swNotifyFailedOnly)
         swNotifyUpdates = findViewById(R.id.swNotifyUpdates)
+        tvReadinessScore = findViewById(R.id.tvReadinessScore)
         btnBatteryFix = findViewById(R.id.btnBatteryFix)
+        btnExactAlarmFix = findViewById(R.id.btnExactAlarmFix)
+        btnNotifFix = findViewById(R.id.btnNotifFix)
         btnCheckUpdates = findViewById(R.id.btnCheckUpdates)
         btnOemAutoStart = findViewById(R.id.btnOemAutoStart)
+        swHideRecents = findViewById(R.id.swHideRecents)
         tvOtaStatus = findViewById(R.id.tvOtaStatus)
         swAutoStart = findViewById(R.id.swAutoStart)
         etDeviceName = findViewById(R.id.etDeviceName)
@@ -399,6 +411,7 @@ class MainActivity : AppCompatActivity() {
         etDatabaseUrl.setText(cfg.databaseUrl)
         etWorkerSecret.setText(cfg.workerSecret)
         swAutoStart.isChecked = cfg.autoStart
+        swHideRecents.isChecked = cfg.hideFromRecents
         swNotifyLogs.isChecked = cfg.notifyActivityLogs
         swNotifyFailedOnly.isChecked = cfg.notifyFailedOnly
         swNotifyFailedOnly.isEnabled = cfg.notifyActivityLogs
@@ -417,12 +430,14 @@ class MainActivity : AppCompatActivity() {
             databaseUrl = etDatabaseUrl.text.toString().trim(),
             workerSecret = etWorkerSecret.text.toString().trim(),
             autoStart = swAutoStart.isChecked,
+            hideFromRecents = swHideRecents.isChecked,
             notifyActivityLogs = swNotifyLogs.isChecked,
             notifyFailedOnly = swNotifyFailedOnly.isChecked,
             notifyAppUpdates = swNotifyUpdates.isChecked
         )
         WorkerConfig.save(this, updated)
         swNotifyFailedOnly.isEnabled = updated.notifyActivityLogs
+        syncRecentsShield(updated.shouldRun)
         updateBatteryButtonState()
         return updated
     }
@@ -478,6 +493,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         swAutoStart.setOnCheckedChangeListener(prefListener)
+        swHideRecents.setOnCheckedChangeListener(prefListener)
         swNotifyLogs.setOnCheckedChangeListener(prefListener)
         swNotifyFailedOnly.setOnCheckedChangeListener(prefListener)
         swNotifyUpdates.setOnCheckedChangeListener(prefListener)
@@ -516,13 +532,13 @@ class MainActivity : AppCompatActivity() {
         btnToggleWorker.setOnClickListener {
             val cfg = WorkerConfig.load(this)
             if (workerOnline || cfg.shouldRun) {
-                WorkerConfig.setShouldRun(this, false)
+                WorkerConfig.recordServerStop(this)
                 syncRecentsShield(false)
                 val stopIntent = Intent(this, WorkerForegroundService::class.java).apply {
                     action = WorkerForegroundService.ACTION_STOP
                 }
                 startService(stopIntent)
-                Toast.makeText(this, "Stopping worker & releasing leader lease...", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Stopping 24/7 server & releasing leader lease...", Toast.LENGTH_SHORT).show()
             } else {
                 val saved = saveConfigFromUi()
                 if (saved.databaseUrl.isBlank()) {
@@ -530,17 +546,19 @@ class MainActivity : AppCompatActivity() {
                     switchTab(2)
                     return@setOnClickListener
                 }
-                WorkerConfig.setShouldRun(this, true)
+                WorkerConfig.recordServerStart(this)
                 syncRecentsShield(true)
                 val startIntent = Intent(this, WorkerForegroundService::class.java).apply {
                     action = WorkerForegroundService.ACTION_START
                 }
                 ContextCompat.startForegroundService(this, startIntent)
-                Toast.makeText(this, "Starting 24/7 OTP Worker (Recents-Shield ON)...", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Starting 24/7 Mobile OTP Server...", Toast.LENGTH_SHORT).show()
             }
         }
 
         btnBatteryFix.setOnClickListener { requestIgnoreBatteryOptimizations() }
+        btnExactAlarmFix.setOnClickListener { requestExactAlarmPermission() }
+        btnNotifFix.setOnClickListener { openNotificationSettings() }
         btnCheckUpdates.setOnClickListener { checkUpdatesInBackground(silent = false) }
         btnOemAutoStart.setOnClickListener { openOemAutoStartSettings() }
 
@@ -863,26 +881,107 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun requestExactAlarmPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            if (!am.canScheduleExactAlarms()) {
+                try {
+                    val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                    startActivity(intent)
+                    Toast.makeText(this, "Enable 'Allow setting alarms and reminders' for 60s Doze Watchdog!", Toast.LENGTH_LONG).show()
+                    return
+                } catch (_: Exception) {}
+            } else {
+                Toast.makeText(this, "Exact 60s Watchdog Alarms are already enabled ✓", Toast.LENGTH_SHORT).show()
+                return
+            }
+        }
+        Toast.makeText(this, "Exact Alarms are enabled on this Android version ✓", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openNotificationSettings() {
+        val enabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
+        if (enabled) {
+            Toast.makeText(this, "Server & Activity notifications are already ON ✓", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            requestNotificationPermissionIfNeeded()
+        }
+    }
+
     private fun updateBatteryButtonState() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        val exempt = pm.isIgnoringBatteryOptimizations(packageName)
+        val batteryOk = pm.isIgnoringBatteryOptimizations(packageName)
+        val exactAlarmOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
+        } else {
+            true
+        }
+        val notifOk = NotificationManagerCompat.from(this).areNotificationsEnabled()
         val cfg = WorkerConfig.load(this)
-        if (exempt) {
-            btnBatteryFix.text = "24/7 Battery: ON ✓"
+
+        // Update Settings 4-Step Checklist Buttons
+        if (batteryOk) {
+            btnBatteryFix.text = "1. Battery: ON ✓"
             btnBatteryFix.setTextColor(Color.parseColor("#34D399"))
         } else {
-            btnBatteryFix.text = "Allow 24/7 Battery"
+            btnBatteryFix.text = "1. Battery: Fix !"
             btnBatteryFix.setTextColor(Color.parseColor("#FBBF24"))
         }
-        val batStr = if (exempt) "Unrestricted Battery: ON ✓" else "Battery Optimization: Tap Settings"
-        val shieldStr = if (cfg.shouldRun) "Recents-Shield: ACTIVE" else "Recents-Shield: Standby"
-        val alertStr = when {
-            !cfg.notifyActivityLogs -> "Activity Alerts: OFF"
-            cfg.notifyFailedOnly -> "Activity Alerts: Failed Only"
-            else -> "Activity Alerts: ON ✓"
+
+        if (exactAlarmOk) {
+            btnExactAlarmFix.text = "2. Alarms: ON ✓"
+            btnExactAlarmFix.setTextColor(Color.parseColor("#34D399"))
+        } else {
+            btnExactAlarmFix.text = "2. Alarms: Fix !"
+            btnExactAlarmFix.setTextColor(Color.parseColor("#FBBF24"))
         }
-        val updStr = if (cfg.notifyAppUpdates) "Update Alerts: ON ✓" else "Update Alerts: OFF"
-        tvHomeHealthSummary.text = "• $batStr\n• $shieldStr\n• $alertStr  •  $updStr"
+
+        if (notifOk) {
+            btnNotifFix.text = "3. Alerts: ON ✓"
+            btnNotifFix.setTextColor(Color.parseColor("#34D399"))
+        } else {
+            btnNotifFix.text = "3. Alerts: Fix !"
+            btnNotifFix.setTextColor(Color.parseColor("#FBBF24"))
+        }
+
+        val readyCount = (if (batteryOk) 1 else 0) + (if (exactAlarmOk) 1 else 0) + (if (notifOk) 1 else 0)
+        tvReadinessScore.text = if (readyCount == 3) "3/3 Core Ready ✓" else "$readyCount/3 Core Ready"
+        if (readyCount == 3) {
+            tvReadinessScore.setBackgroundResource(R.drawable.bg_badge_active)
+            tvReadinessScore.setTextColor(Color.parseColor("#6EE7B7"))
+        } else {
+            tvReadinessScore.setBackgroundResource(R.drawable.bg_badge_standby)
+            tvReadinessScore.setTextColor(Color.parseColor("#FDE68A"))
+        }
+
+        val totalUptimeStr = if (cfg.shouldRun && cfg.serverStartedAt > 0L) {
+            val sec = ((System.currentTimeMillis() - cfg.serverStartedAt) / 1000L).coerceAtLeast(0L).toInt()
+            formatUptime(sec)
+        } else {
+            "—"
+        }
+        val revivalLine = if (cfg.revivalCount > 0) {
+            "Auto-Revivals: ${cfg.revivalCount} (Last: ${cfg.lastRevivedReason.ifBlank { "Watchdog" }})"
+        } else {
+            "Triple Watchdog: 60s Alarm + WorkManager + JobScheduler"
+        }
+        val coreLine = "Server Readiness: $readyCount/3" +
+            (if (!exactAlarmOk) " • Tap Settings to allow Exact Alarms!" else " • All Core Shields ON ✓")
+        val shieldLine = if (cfg.shouldRun) {
+            "Server Uptime: $totalUptimeStr • Recents-Shield: ${if (cfg.hideFromRecents) "ON" else "OFF"}"
+        } else {
+            "Recents-Shield: ${if (cfg.hideFromRecents) "Ready" else "Disabled"} • Quick Tile available"
+        }
+        tvHomeHealthSummary.text = "• $coreLine\n• $shieldLine\n• $revivalLine"
     }
 
     private fun requestNotificationPermissionIfNeeded() {

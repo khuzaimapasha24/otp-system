@@ -23,7 +23,11 @@ data class WorkerConfigData(
     val notifyAppUpdates: Boolean = true,
     val notifyFailedOnly: Boolean = false,
     val lastNotifiedLogId: String = "",
-    val lastNotifiedApkCode: Int = 0
+    val lastNotifiedApkCode: Int = 0,
+    val hideFromRecents: Boolean = true,
+    val serverStartedAt: Long = 0L,
+    val revivalCount: Int = 0,
+    val lastRevivedReason: String = ""
 )
 
 object WorkerConfig {
@@ -103,7 +107,11 @@ object WorkerConfig {
                 notifyAppUpdates = json.optBoolean("notifyAppUpdates", true),
                 notifyFailedOnly = json.optBoolean("notifyFailedOnly", false),
                 lastNotifiedLogId = json.optString("lastNotifiedLogId", ""),
-                lastNotifiedApkCode = json.optInt("lastNotifiedApkCode", 0)
+                lastNotifiedApkCode = json.optInt("lastNotifiedApkCode", 0),
+                hideFromRecents = json.optBoolean("hideFromRecents", true),
+                serverStartedAt = json.optLong("serverStartedAt", 0L),
+                revivalCount = json.optInt("revivalCount", 0),
+                lastRevivedReason = json.optString("lastRevivedReason", "")
             )
         } catch (_: Exception) {
             WorkerConfigData(
@@ -141,6 +149,10 @@ object WorkerConfig {
             put("notifyFailedOnly", data.notifyFailedOnly)
             put("lastNotifiedLogId", data.lastNotifiedLogId)
             put("lastNotifiedApkCode", data.lastNotifiedApkCode)
+            put("hideFromRecents", data.hideFromRecents)
+            put("serverStartedAt", data.serverStartedAt)
+            put("revivalCount", data.revivalCount)
+            put("lastRevivedReason", data.lastRevivedReason)
         }
         val tmp = File(context.filesDir, "$CONFIG_FILE.tmp")
         val dst = File(context.filesDir, CONFIG_FILE)
@@ -200,6 +212,31 @@ object WorkerConfig {
         if (cur.lastNotifiedApkCode != apkCode) {
             save(context, cur.copy(lastNotifiedApkCode = apkCode))
         }
+    }
+
+    @Synchronized
+    fun recordServerStart(context: Context) {
+        val cur = load(context)
+        val startedAt = if (cur.serverStartedAt > 0L) cur.serverStartedAt else System.currentTimeMillis()
+        save(context, cur.copy(shouldRun = true, serverStartedAt = startedAt))
+    }
+
+    @Synchronized
+    fun recordServerStop(context: Context) {
+        val cur = load(context)
+        save(context, cur.copy(shouldRun = false, serverStartedAt = 0L, revivalCount = 0, lastRevivedReason = ""))
+    }
+
+    @Synchronized
+    fun recordRevival(context: Context, reason: String) {
+        val cur = load(context)
+        save(
+            context,
+            cur.copy(
+                revivalCount = cur.revivalCount + 1,
+                lastRevivedReason = reason
+            )
+        )
     }
 
     fun sha256OfFile(file: File): String {

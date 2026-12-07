@@ -51,6 +51,7 @@ class WorkerWatchdogJobService : JobService() {
                     }
                     try {
                         ContextCompat.startForegroundService(applicationContext, intent)
+                        WorkerConfig.recordRevival(applicationContext, "JobScheduler")
                         WorkerConfig.logFile(applicationContext)
                             .appendText("[WATCHDOG] Revived 24/7 worker via JobScheduler.\n")
                     } catch (e: Exception) {

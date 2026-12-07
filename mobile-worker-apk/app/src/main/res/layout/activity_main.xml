@@ -36,7 +36,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="v1.4.0 • 24/7 Pro Gateway"
+                android:text="v1.5.0 • 24/7 Mobile Server"
                 android:textColor="#94A3B8"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -814,7 +814,7 @@
                         android:textSize="13sp" />
                 </LinearLayout>
 
-                <!-- 24/7 Permissions & Updates Card -->
+                <!-- 24/7 Server Readiness & Updates Card -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -823,14 +823,43 @@
                     android:orientation="vertical"
                     android:padding="16dp">
 
-                    <TextView
-                        android:layout_width="wrap_content"
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Background Survival &amp; Updates"
-                        android:textColor="#F8FAFC"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="24/7 Server Readiness"
+                            android:textColor="#F8FAFC"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvReadinessScore"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_badge_active"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="4dp"
+                            android:text="0/3 Ready"
+                            android:textColor="#6EE7B7"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Complete all 4 steps once so your phone acts as an unkillable 24/7 server"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp" />
+
+                    <!-- Step 1 & 2: Battery + Exact Alarms -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -848,9 +877,9 @@
                             android:minHeight="42dp"
                             android:paddingHorizontal="8dp"
                             android:paddingVertical="8dp"
-                            android:text="Allow 24/7 Battery"
+                            android:text="1. Battery: Fix"
                             android:textAllCaps="false"
-                            android:textColor="#E2E8F0"
+                            android:textColor="#FBBF24"
                             android:textSize="12sp" />
 
                         <View
@@ -858,7 +887,7 @@
                             android:layout_height="1dp" />
 
                         <Button
-                            android:id="@+id/btnCheckUpdates"
+                            android:id="@+id/btnExactAlarmFix"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
@@ -868,29 +897,92 @@
                             android:minHeight="42dp"
                             android:paddingHorizontal="8dp"
                             android:paddingVertical="8dp"
-                            android:text="Check Updates"
+                            android:text="2. Exact Alarms"
                             android:textAllCaps="false"
-                            android:textColor="#38BDF8"
+                            android:textColor="#FBBF24"
                             android:textSize="12sp" />
                     </LinearLayout>
 
-                    <Button
-                        android:id="@+id/btnOemAutoStart"
+                    <!-- Step 3 & 4: Notifications + OEM Auto-Start -->
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:backgroundTint="#1E293B"
-                        android:minHeight="42dp"
-                        android:paddingVertical="8dp"
-                        android:text="Fix Background Kill (Auto-Start Settings)"
-                        android:textAllCaps="false"
-                        android:textColor="#FBBF24"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnNotifFix"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:backgroundTint="#1E293B"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:minHeight="42dp"
+                            android:paddingHorizontal="8dp"
+                            android:paddingVertical="8dp"
+                            android:text="3. Notifications"
+                            android:textAllCaps="false"
+                            android:textColor="#FBBF24"
+                            android:textSize="12sp" />
+
+                        <View
+                            android:layout_width="8dp"
+                            android:layout_height="1dp" />
+
+                        <Button
+                            android:id="@+id/btnOemAutoStart"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:backgroundTint="#1E293B"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:minHeight="42dp"
+                            android:paddingHorizontal="8dp"
+                            android:paddingVertical="8dp"
+                            android:text="4. OEM Auto-Start"
+                            android:textAllCaps="false"
+                            android:textColor="#FBBF24"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:lineSpacingExtra="2dp"
+                        android:text="Infinix/Tecno Tip: Enable Auto-Start in Phone Master &amp; disable Screen-Off Sleep in Battery Lab."
+                        android:textColor="#64748B"
+                        android:textSize="11sp" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/swHideRecents"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="Recents-Shield (Hide from Clear All while running)"
+                        android:textColor="#E2E8F0"
                         android:textSize="12sp" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/swAutoStart"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Auto-Start 24/7 Server on Phone Reboot"
+                        android:textColor="#CBD5E1"
+                        android:textSize="12sp" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginVertical="12dp"
+                        android:background="#1E293B" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
 
@@ -903,15 +995,19 @@
                             android:ellipsize="end"
                             android:maxLines="2"
                             android:text="Auto-OTA checks every 15m"
-                            android:textColor="#64748B"
+                            android:textColor="#94A3B8"
                             android:textSize="11sp" />
 
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/swAutoStart"
+                        <Button
+                            android:id="@+id/btnCheckUpdates"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Boot Auto-Start"
-                            android:textColor="#CBD5E1"
+                            android:backgroundTint="#1E293B"
+                            android:minHeight="40dp"
+                            android:paddingHorizontal="14dp"
+                            android:text="Check Updates"
+                            android:textAllCaps="false"
+                            android:textColor="#38BDF8"
                             android:textSize="12sp" />
                     </LinearLayout>
                 </LinearLayout>

@@ -2,9 +2,9 @@
   "workerVersion": "1.0.0-7a73c2f9",
   "workerSha256": "7a73c2f964d5a0c08e44e06c9a6018ff219e8bf078817ff944e8ff3194feb369",
   "workerPath": "/updates/worker.cjs",
-  "apkVersionCode": 7,
-  "apkVersionName": "1.4.1",
-  "apkUrl": "/updates/otp-worker-v1.4.1.apk",
-  "releaseNotes": "Settings Check Updates now auto-jumps straight to the Download & Update card + notification deep-link polish.",
+  "apkVersionCode": 8,
+  "apkVersionName": "1.5.0",
+  "apkUrl": "/updates/otp-worker-v1.5.0.apk",
+  "releaseNotes": "24/7 Mobile Server Engine: Triple Watchdog (60s Exact Alarm + WorkManager + JobScheduler), Notification Swipe-Restore, 4-Strike Self-Healer, Quick Settings Tile & 4-Step Server Readiness Checklist.",
   "updatedAt": "2026-12-07T09:49:47.235Z"
 }

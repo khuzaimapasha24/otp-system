@@ -6,8 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -33,6 +35,7 @@ class WorkerForegroundService : Service() {
         const val ACTION_START = "com.otpsystem.worker.START"
         const val ACTION_STOP = "com.otpsystem.worker.STOP"
         const val ACTION_RESTART_FOR_OTA = "com.otpsystem.worker.RESTART_OTA"
+        const val ACTION_RESTORE_NOTIFICATION = "com.otpsystem.worker.RESTORE_NOTIF"
         const val EXTRA_OPEN_TAB = "open_tab"
         private const val CHANNEL_ID = "otp_worker_channel"
         private const val CHANNEL_ACTIVITY_ID = "otp_activity_alerts"
@@ -43,6 +46,47 @@ class WorkerForegroundService : Service() {
         private const val ACTIVITY_NOTIF_BASE_ID = 4000
         private const val WATCHDOG_REQ_CODE = 2001
         private const val REVIVE_REQ_CODE = 2002
+        private const val DELETE_NOTIF_REQ_CODE = 2003
+
+        /**
+         * Self-chaining exact alarm watchdog (60s). Survives Android Doze mode when
+         * "Alarms & reminders" permission is granted, and falls back gracefully otherwise.
+         */
+        fun scheduleNextWatchdogAlarm(context: Context, delayMs: Long = 60_000L) {
+            try {
+                val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                val intent = Intent(context.applicationContext, WorkerRestartReceiver::class.java).apply {
+                    putExtra(WorkerRestartReceiver.EXTRA_REASON, "60s-Guard")
+                }
+                val pi = PendingIntent.getBroadcast(
+                    context.applicationContext,
+                    WATCHDOG_REQ_CODE,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val triggerAt = SystemClock.elapsedRealtime() + delayMs
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && am.canScheduleExactAlarms()) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                } else {
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                }
+            } catch (_: Exception) {}
+        }
+
+        fun cancelAllWatchdogs(context: Context) {
+            try {
+                val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                val pi = PendingIntent.getBroadcast(
+                    context.applicationContext,
+                    WATCHDOG_REQ_CODE,
+                    Intent(context.applicationContext, WorkerRestartReceiver::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                am.cancel(pi)
+            } catch (_: Exception) {}
+            WorkerWatchdogJobService.cancel(context.applicationContext)
+            WorkerWatchdogWorker.cancel(context.applicationContext)
+        }
     }
 
     private val nodeStarted = AtomicBoolean(false)
@@ -52,7 +96,11 @@ class WorkerForegroundService : Service() {
     private var monitorExecutor: ScheduledExecutorService? = null
     private var otaExecutor: ScheduledExecutorService? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var screenUnlockReceiver: BroadcastReceiver? = null
     private var monitorTickCount = 0
+    private var consecutiveNodeMisses = 0
+    private var lastNotifTitle = "OTP Server • Running 24/7"
+    private var lastNotifBody = "Connecting to failover cluster..."
     private var activityNotifSeq = 0
 
     override fun onCreate() {
@@ -63,22 +111,32 @@ class WorkerForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                WorkerConfig.setShouldRun(applicationContext, false)
-                cancelWatchdogAlarm()
-                WorkerWatchdogJobService.cancel(applicationContext)
+                WorkerConfig.recordServerStop(applicationContext)
+                cancelAllWatchdogs(applicationContext)
                 initiateGracefulShutdown(scheduleRevive = false)
                 return START_NOT_STICKY
             }
             ACTION_RESTART_FOR_OTA -> {
-                WorkerConfig.setShouldRun(applicationContext, true)
+                WorkerConfig.recordServerStart(applicationContext)
                 initiateGracefulShutdown(scheduleRevive = true)
                 return START_NOT_STICKY
             }
+            ACTION_RESTORE_NOTIFICATION -> {
+                if (WorkerConfig.load(applicationContext).shouldRun && !stopping.get()) {
+                    val restored = buildNotification(lastNotifTitle, lastNotifBody)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        startForeground(NOTIFICATION_ID, restored, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                    } else {
+                        startForeground(NOTIFICATION_ID, restored)
+                    }
+                    return START_STICKY
+                }
+            }
         }
 
-        WorkerConfig.setShouldRun(applicationContext, true)
+        WorkerConfig.recordServerStart(applicationContext)
 
-        val notif = buildNotification("OTP Worker • Running 24/7", "Connecting to failover cluster...")
+        val notif = buildNotification(lastNotifTitle, lastNotifBody)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
@@ -87,8 +145,10 @@ class WorkerForegroundService : Service() {
 
         acquireLocks()
         registerNetworkKeepaliveCallback()
-        scheduleWatchdogAlarm()
+        registerScreenUnlockKeepalive()
+        scheduleNextWatchdogAlarm(applicationContext, 60_000L)
         WorkerWatchdogJobService.schedule(applicationContext)
+        WorkerWatchdogWorker.schedule(applicationContext)
         startNodeRuntimeIfNeeded()
         startStatusMonitor()
         startSilentOtaChecker()
@@ -103,50 +163,23 @@ class WorkerForegroundService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         val cfg = WorkerConfig.load(applicationContext)
         if (cfg.shouldRun && !stopping.get()) {
-            appendLog(WorkerConfig.logFile(applicationContext), "[ANDROID] App swiped away — keeping 24/7 worker alive!\n")
-            scheduleImmediateRevive(1500L)
+            appendLog(WorkerConfig.logFile(applicationContext), "[ANDROID] App cleared from Recents — keeping 24/7 server alive!\n")
+            scheduleImmediateRevive(1200L, "Recents-Clear")
+            scheduleNextWatchdogAlarm(applicationContext, 60_000L)
         }
         super.onTaskRemoved(rootIntent)
     }
 
-    private fun scheduleWatchdogAlarm() {
+    private fun scheduleImmediateRevive(delayMs: Long, reason: String = "Auto-Revive") {
         try {
             val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val pi = PendingIntent.getBroadcast(
-                applicationContext,
-                WATCHDOG_REQ_CODE,
-                Intent(applicationContext, WorkerRestartReceiver::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            am.setInexactRepeating(
-                AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                SystemClock.elapsedRealtime() + 3 * 60 * 1000L,
-                3 * 60 * 1000L,
-                pi
-            )
-        } catch (_: Exception) {}
-    }
-
-    private fun cancelWatchdogAlarm() {
-        try {
-            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val pi = PendingIntent.getBroadcast(
-                applicationContext,
-                WATCHDOG_REQ_CODE,
-                Intent(applicationContext, WorkerRestartReceiver::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            am.cancel(pi)
-        } catch (_: Exception) {}
-    }
-
-    private fun scheduleImmediateRevive(delayMs: Long) {
-        try {
-            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(applicationContext, WorkerRestartReceiver::class.java).apply {
+                putExtra(WorkerRestartReceiver.EXTRA_REASON, reason)
+            }
             val pi = PendingIntent.getBroadcast(
                 applicationContext,
                 REVIVE_REQ_CODE,
-                Intent(applicationContext, WorkerRestartReceiver::class.java),
+                intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val triggerAt = SystemClock.elapsedRealtime() + delayMs
@@ -155,6 +188,37 @@ class WorkerForegroundService : Service() {
             } else {
                 am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
             }
+        } catch (_: Exception) {}
+    }
+
+    private fun registerScreenUnlockKeepalive() {
+        if (screenUnlockReceiver != null) return
+        try {
+            val rx = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (!stopping.get()) {
+                        Thread { pingLocalKeepalive() }.start()
+                    }
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_POWER_CONNECTED)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(rx, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(rx, filter)
+            }
+            screenUnlockReceiver = rx
+        } catch (_: Exception) {}
+    }
+
+    private fun unregisterScreenUnlockKeepalive() {
+        val rx = screenUnlockReceiver ?: return
+        screenUnlockReceiver = null
+        try {
+            unregisterReceiver(rx)
         } catch (_: Exception) {}
     }
 
@@ -341,6 +405,7 @@ class WorkerForegroundService : Service() {
                         readTimeout = 2000
                     }
                     if (conn.responseCode == 200) {
+                        consecutiveNodeMisses = 0
                         val text = conn.inputStream.bufferedReader().use { it.readText() }
                         val json = JSONObject(text)
                         val role = json.optString("role", "STARTING")
@@ -364,18 +429,41 @@ class WorkerForegroundService : Service() {
                         val (title, body) = when (role) {
                             "ACTIVE" -> {
                                 val waStr = if (connectedPhone.isNotBlank()) "+$connectedPhone" else "WhatsApp connecting"
-                                "ACTIVE LEADER • $waStr" to "OTPs sent: $sent • 24/7 running (safe to close app)"
+                                "ACTIVE SERVER • $waStr" to "OTPs sent: $sent • 24/7 running (safe to clear app)"
                             }
                             "STANDBY" -> {
                                 "HOT STANDBY • Ready" to "Watching leader: ${leaderName.ifBlank { "Active Node" }}"
                             }
-                            else -> "OTP Worker • Starting" to "Joining 24/7 failover cluster..."
+                            else -> "OTP Server • Starting" to "Joining 24/7 failover cluster..."
                         }
                         updateNotification(title, body)
+                    } else {
+                        handleNodeUnresponsiveTick()
                     }
                     conn.disconnect()
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                    handleNodeUnresponsiveTick()
+                }
             }, 3, 5, TimeUnit.SECONDS)
+        }
+    }
+
+    /**
+     * 3-Strike Frozen-Node Self-Healer:
+     * After initial 25s boot grace (5 ticks), if local Node loopback fails 4 consecutive times (20s),
+     * cleanly recycle the :worker process so the 24/7 mobile server self-heals automatically.
+     */
+    private fun handleNodeUnresponsiveTick() {
+        if (stopping.get() || monitorTickCount <= 5) return
+        consecutiveNodeMisses += 1
+        if (consecutiveNodeMisses >= 4) {
+            consecutiveNodeMisses = 0
+            appendLog(
+                WorkerConfig.logFile(applicationContext),
+                "[SELF-HEAL] Embedded Node unresponsive for 20s — auto-recycling 24/7 server...\n"
+            )
+            WorkerConfig.recordRevival(applicationContext, "Self-Heal")
+            initiateGracefulShutdown(scheduleRevive = true)
         }
     }
 
@@ -404,12 +492,13 @@ class WorkerForegroundService : Service() {
             } catch (_: Exception) {
             } finally {
                 if (scheduleRevive) {
-                    scheduleImmediateRevive(1500L)
+                    scheduleImmediateRevive(1500L, "OTA-or-Heal")
                 } else {
                     appendLog(WorkerConfig.logFile(applicationContext), "[ANDROID] Worker stopped by user.\n")
                 }
                 releaseLocks()
                 unregisterNetworkKeepaliveCallback()
+                unregisterScreenUnlockKeepalive()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 Process.killProcess(Process.myPid())
@@ -578,9 +667,17 @@ class WorkerForegroundService : Service() {
     }
 
     private fun buildNotification(title: String, text: String): Notification {
-        val openIntent = Intent(this, MainActivity::class.java)
+        lastNotifTitle = title
+        lastNotifBody = text
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_TAB, 0)
+        }
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pendingOpen = PendingIntent.getActivity(this, 0, openIntent, piFlags)
+
+        val deleteIntent = Intent(this, NotificationDeleteReceiver::class.java)
+        val pendingDelete = PendingIntent.getBroadcast(this, DELETE_NOTIF_REQ_CODE, deleteIntent, piFlags)
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
@@ -588,7 +685,9 @@ class WorkerForegroundService : Service() {
             .setSmallIcon(R.drawable.ic_stat_worker)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(pendingOpen)
+            .setDeleteIntent(pendingDelete)
             .build()
     }
 
@@ -601,10 +700,12 @@ class WorkerForegroundService : Service() {
         monitorExecutor?.shutdownNow()
         otaExecutor?.shutdownNow()
         if (!stopping.get() && WorkerConfig.load(applicationContext).shouldRun) {
-            scheduleImmediateRevive(1500L)
+            scheduleImmediateRevive(1200L, "Service-Destroy")
+            scheduleNextWatchdogAlarm(applicationContext, 60_000L)
         }
         releaseLocks()
         unregisterNetworkKeepaliveCallback()
+        unregisterScreenUnlockKeepalive()
         super.onDestroy()
     }
 

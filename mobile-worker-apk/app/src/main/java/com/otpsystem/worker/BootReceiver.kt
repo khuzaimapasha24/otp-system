@@ -9,18 +9,31 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         if (action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED ||
-            action == "android.intent.action.QUICKBOOT_POWERON"
+            action == "android.intent.action.QUICKBOOT_POWERON" ||
+            action == "com.htc.intent.action.QUICKBOOT_POWERON"
         ) {
             val cfg = WorkerConfig.load(context)
             if ((cfg.autoStart || cfg.shouldRun) && cfg.databaseUrl.isNotBlank()) {
-                WorkerConfig.setShouldRun(context, true)
+                WorkerConfig.recordServerStart(context)
+                WorkerWatchdogJobService.schedule(context)
+                WorkerWatchdogWorker.schedule(context)
+                WorkerForegroundService.scheduleNextWatchdogAlarm(context, 60_000L)
+
                 val svcIntent = Intent(context, WorkerForegroundService::class.java).apply {
                     this.action = WorkerForegroundService.ACTION_START
                 }
                 try {
                     ContextCompat.startForegroundService(context, svcIntent)
-                } catch (_: Exception) {}
+                    WorkerConfig.logFile(context)
+                        .appendText("[BOOT] Auto-started 24/7 OTP Server on $action.\n")
+                } catch (e: Exception) {
+                    try {
+                        WorkerConfig.logFile(context)
+                            .appendText("[BOOT] Start deferred on $action: ${e.message}\n")
+                    } catch (_: Exception) {}
+                }
             }
         }
     }
