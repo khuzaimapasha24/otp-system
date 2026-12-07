@@ -2,9 +2,9 @@
   "workerVersion": "1.0.0-7a73c2f9",
   "workerSha256": "7a73c2f964d5a0c08e44e06c9a6018ff219e8bf078817ff944e8ff3194feb369",
   "workerPath": "/updates/worker.cjs",
-  "apkVersionCode": 5,
-  "apkVersionName": "1.3.0",
-  "apkUrl": "/updates/otp-worker-v1.3.0.apk",
-  "releaseNotes": "3 separate tabs (Home, Activity Logs, Settings) + WhatsApp DP inside app + TCP KeepAlive fix for 24/7 locked-screen uptime.",
+  "apkVersionCode": 6,
+  "apkVersionName": "1.4.0",
+  "apkUrl": "/updates/otp-worker-v1.4.0.apk",
+  "releaseNotes": "Pro Dark SaaS UI + Search/Status/Category Activity Filters + Real-Time Activity Log & App Update Push Notifications.",
   "updatedAt": "2026-12-07T09:49:47.235Z"
 }

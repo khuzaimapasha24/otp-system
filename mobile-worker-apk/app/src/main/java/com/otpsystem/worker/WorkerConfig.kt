@@ -18,7 +18,12 @@ data class WorkerConfigData(
     val workerVersion: String,
     val lastPhone: String,
     val lastOtpCount: Int,
-    val lastOnlineNodes: Int
+    val lastOnlineNodes: Int,
+    val notifyActivityLogs: Boolean = true,
+    val notifyAppUpdates: Boolean = true,
+    val notifyFailedOnly: Boolean = false,
+    val lastNotifiedLogId: String = "",
+    val lastNotifiedApkCode: Int = 0
 )
 
 object WorkerConfig {
@@ -93,7 +98,12 @@ object WorkerConfig {
                 workerVersion = json.optString("workerVersion").ifBlank { "bundled-${BuildConfig.VERSION_NAME}" },
                 lastPhone = json.optString("lastPhone", ""),
                 lastOtpCount = json.optInt("lastOtpCount", 0),
-                lastOnlineNodes = json.optInt("lastOnlineNodes", 0)
+                lastOnlineNodes = json.optInt("lastOnlineNodes", 0),
+                notifyActivityLogs = json.optBoolean("notifyActivityLogs", true),
+                notifyAppUpdates = json.optBoolean("notifyAppUpdates", true),
+                notifyFailedOnly = json.optBoolean("notifyFailedOnly", false),
+                lastNotifiedLogId = json.optString("lastNotifiedLogId", ""),
+                lastNotifiedApkCode = json.optInt("lastNotifiedApkCode", 0)
             )
         } catch (_: Exception) {
             WorkerConfigData(
@@ -126,6 +136,11 @@ object WorkerConfig {
             put("lastPhone", data.lastPhone)
             put("lastOtpCount", data.lastOtpCount)
             put("lastOnlineNodes", data.lastOnlineNodes)
+            put("notifyActivityLogs", data.notifyActivityLogs)
+            put("notifyAppUpdates", data.notifyAppUpdates)
+            put("notifyFailedOnly", data.notifyFailedOnly)
+            put("lastNotifiedLogId", data.lastNotifiedLogId)
+            put("lastNotifiedApkCode", data.lastNotifiedApkCode)
         }
         val tmp = File(context.filesDir, "$CONFIG_FILE.tmp")
         val dst = File(context.filesDir, CONFIG_FILE)
@@ -169,6 +184,22 @@ object WorkerConfig {
     fun setWorkerVersion(context: Context, version: String) {
         val cur = load(context)
         save(context, cur.copy(workerVersion = version))
+    }
+
+    @Synchronized
+    fun setLastNotifiedLogId(context: Context, logId: String) {
+        val cur = load(context)
+        if (cur.lastNotifiedLogId != logId) {
+            save(context, cur.copy(lastNotifiedLogId = logId))
+        }
+    }
+
+    @Synchronized
+    fun setLastNotifiedApkCode(context: Context, apkCode: Int) {
+        val cur = load(context)
+        if (cur.lastNotifiedApkCode != apkCode) {
+            save(context, cur.copy(lastNotifiedApkCode = apkCode))
+        }
     }
 
     fun sha256OfFile(file: File): String {

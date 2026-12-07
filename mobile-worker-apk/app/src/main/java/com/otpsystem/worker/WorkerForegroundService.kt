@@ -33,8 +33,14 @@ class WorkerForegroundService : Service() {
         const val ACTION_START = "com.otpsystem.worker.START"
         const val ACTION_STOP = "com.otpsystem.worker.STOP"
         const val ACTION_RESTART_FOR_OTA = "com.otpsystem.worker.RESTART_OTA"
+        const val EXTRA_OPEN_TAB = "open_tab"
         private const val CHANNEL_ID = "otp_worker_channel"
+        private const val CHANNEL_ACTIVITY_ID = "otp_activity_alerts"
+        private const val CHANNEL_UPDATES_ID = "otp_app_updates"
         private const val NOTIFICATION_ID = 1001
+        private const val UPDATE_NOTIFICATION_ID = 3001
+        private const val WORKER_OTA_NOTIFICATION_ID = 3002
+        private const val ACTIVITY_NOTIF_BASE_ID = 4000
         private const val WATCHDOG_REQ_CODE = 2001
         private const val REVIVE_REQ_CODE = 2002
     }
@@ -47,6 +53,7 @@ class WorkerForegroundService : Service() {
     private var otaExecutor: ScheduledExecutorService? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var monitorTickCount = 0
+    private var activityNotifSeq = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -243,11 +250,33 @@ class WorkerForegroundService : Service() {
                 if (stopping.get()) return@scheduleWithFixedDelay
                 try {
                     val res = OtaUpdater.checkAndApplyWorkerOta(applicationContext)
+                    val cfg = WorkerConfig.load(applicationContext)
+
+                    if (res.apkUpdateAvailable && res.manifest != null && cfg.notifyAppUpdates) {
+                        if (res.manifest.apkVersionCode > cfg.lastNotifiedApkCode) {
+                            WorkerConfig.setLastNotifiedApkCode(applicationContext, res.manifest.apkVersionCode)
+                            postUpdateNotification(
+                                id = UPDATE_NOTIFICATION_ID,
+                                title = "App Update v${res.manifest.apkVersionName} Available",
+                                body = res.manifest.releaseNotes.ifBlank {
+                                    "Tap to open OTP Worker and update in 1 tap."
+                                }
+                            )
+                        }
+                    }
+
                     if (res.workerUpdated && !stopping.get()) {
                         appendLog(
                             WorkerConfig.logFile(applicationContext),
                             "[OTA] Applying new worker ${res.manifest?.workerVersion} — hot-restarting...\n"
                         )
+                        if (cfg.notifyAppUpdates) {
+                            postUpdateNotification(
+                                id = WORKER_OTA_NOTIFICATION_ID,
+                                title = "Worker Auto-Updated (${res.manifest?.workerVersion ?: "latest"})",
+                                body = "New WhatsApp worker engine installed silently in background."
+                            )
+                        }
                         initiateGracefulShutdown(scheduleRevive = true)
                     }
                 } catch (_: Exception) {}
@@ -302,6 +331,10 @@ class WorkerForegroundService : Service() {
                     // Every 20s (4 ticks), nudge Node.js to flush Supabase heartbeat & verify WA socket
                     if (monitorTickCount % 4 == 0) {
                         pingLocalKeepalive()
+                    }
+                    // Every 10s (2 ticks), check for brand-new Activity Logs and fire real-time notifications
+                    if (monitorTickCount % 2 == 0) {
+                        checkAndNotifyNewActivityLogs()
                     }
                     val conn = (URL("http://127.0.0.1:4000/node-status").openConnection() as HttpURLConnection).apply {
                         connectTimeout = 2000
@@ -390,18 +423,157 @@ class WorkerForegroundService : Service() {
         } catch (_: Exception) {}
     }
 
+    private fun checkAndNotifyNewActivityLogs() {
+        val cfg = WorkerConfig.load(applicationContext)
+        if (!cfg.notifyActivityLogs) return
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL("http://127.0.0.1:4000/activity-logs?category=ALL&limit=10").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 2000
+                readTimeout = 3000
+            }
+            if (conn.responseCode != 200) return
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            val logs = json.optJSONArray("logs") ?: return
+            if (logs.length() == 0) return
+
+            val newestId = logs.optJSONObject(0)?.optString("id", "").orEmpty()
+            if (newestId.isBlank()) return
+
+            // First boot seed: mark newest existing log so we don't spam historical events
+            if (cfg.lastNotifiedLogId.isBlank()) {
+                WorkerConfig.setLastNotifiedLogId(applicationContext, newestId)
+                return
+            }
+            if (cfg.lastNotifiedLogId == newestId) return
+
+            val newItems = mutableListOf<JSONObject>()
+            for (i in 0 until logs.length()) {
+                val item = logs.optJSONObject(i) ?: continue
+                val id = item.optString("id", "")
+                if (id == cfg.lastNotifiedLogId) break
+                newItems.add(item)
+            }
+
+            WorkerConfig.setLastNotifiedLogId(applicationContext, newestId)
+
+            // Post up to 3 newest alerts in chronological order
+            newItems.take(3).asReversed().forEach { item ->
+                val status = item.optString("status", "SUCCESS")
+                if (cfg.notifyFailedOnly && status == "SUCCESS") return@forEach
+
+                val category = item.optString("category", "OTP")
+                val action = item.optString("action", "EVENT")
+                val actor = item.optString("actor", "")
+                val target = item.optString("target", "")
+                val detail = item.optString("detail", "")
+
+                val prefix = if (status == "SUCCESS") "✓" else "⚠"
+                val niceAction = when (action) {
+                    "OTP_SEND" -> if (status == "SUCCESS") "OTP Sent" else "OTP Send Failed"
+                    "OTP_VERIFY" -> if (status == "SUCCESS") "OTP Verified" else "OTP Verify Failed"
+                    "WA_CONNECT" -> "WhatsApp Connected"
+                    "WA_DISCONNECT" -> "WhatsApp Disconnected"
+                    "LOGIN" -> "Dashboard Login"
+                    else -> "$category · $action"
+                }
+                val title = if (actor.isNotBlank()) "$prefix $niceAction • $actor" else "$prefix $niceAction"
+                val text = listOf(target, detail).filter { it.isNotBlank() }.joinToString(" — ")
+                    .ifBlank { "Tap to view full Activity Logs." }
+
+                postActivityLogNotification(title, text)
+            }
+        } catch (_: Exception) {
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun postActivityLogNotification(title: String, body: String) {
+        try {
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_TAB, 1) // Jump straight to Activity Logs tab
+            }
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            activityNotifSeq = (activityNotifSeq + 1) % 30
+            val notifId = ACTIVITY_NOTIF_BASE_ID + activityNotifSeq
+            val pendingOpen = PendingIntent.getActivity(this, notifId, openIntent, piFlags)
+
+            val notif = NotificationCompat.Builder(this, CHANNEL_ACTIVITY_ID)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setSmallIcon(R.drawable.ic_stat_worker)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentIntent(pendingOpen)
+                .build()
+
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(notifId, notif)
+        } catch (_: Exception) {}
+    }
+
+    private fun postUpdateNotification(id: Int, title: String, body: String) {
+        try {
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_TAB, 0) // Open Home tab with Update Banner
+            }
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val pendingOpen = PendingIntent.getActivity(this, id, openIntent, piFlags)
+
+            val notif = NotificationCompat.Builder(this, CHANNEL_UPDATES_ID)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setSmallIcon(R.drawable.ic_stat_worker)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentIntent(pendingOpen)
+                .build()
+
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(id, notif)
+        } catch (_: Exception) {}
+    }
+
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
+            val nm = getSystemService(NotificationManager::class.java)
+
+            val workerChannel = NotificationChannel(
                 CHANNEL_ID,
-                "WhatsApp OTP Worker",
+                "24/7 Worker Status",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Keeps the 24/7 WhatsApp OTP failover node running even when app is closed"
+                description = "Persistent status notification keeping the 24/7 WhatsApp OTP node alive"
                 setShowBadge(false)
             }
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(channel)
+
+            val activityChannel = NotificationChannel(
+                CHANNEL_ACTIVITY_ID,
+                "Activity Log Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Real-time notifications whenever OTPs are sent, verified, failed, or WhatsApp events happen"
+                enableVibration(true)
+            }
+
+            val updatesChannel = NotificationChannel(
+                CHANNEL_UPDATES_ID,
+                "App & Worker Updates",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Notifies when a new APK version or silent OTA worker update is available"
+                enableVibration(true)
+            }
+
+            nm.createNotificationChannel(workerChannel)
+            nm.createNotificationChannel(activityChannel)
+            nm.createNotificationChannel(updatesChannel)
         }
     }
 
