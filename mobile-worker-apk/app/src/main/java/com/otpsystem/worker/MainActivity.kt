@@ -29,6 +29,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -167,6 +168,10 @@ class MainActivity : AppCompatActivity() {
         val openTab = intent.getIntExtra(WorkerForegroundService.EXTRA_OPEN_TAB, -1)
         if (openTab in 0..2) {
             switchTab(openTab)
+            if (openTab == 0) {
+                (sectionHome as? ScrollView)?.smoothScrollTo(0, 0)
+                checkUpdatesInBackground(silent = true)
+            }
         }
     }
 
@@ -765,6 +770,12 @@ class MainActivity : AppCompatActivity() {
                     "Tap below to download and install the latest APK update."
                 }
                 cardApkUpdate.visibility = View.VISIBLE
+                if (!silent) {
+                    switchTab(0)
+                    sectionHome.post {
+                        (sectionHome as? ScrollView)?.smoothScrollTo(0, 0)
+                    }
+                }
             } else {
                 cardApkUpdate.visibility = View.GONE
             }
