@@ -41,15 +41,23 @@ object OtaUpdater {
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(body)
             if (!json.optBoolean("ok", false)) return null
-            val apkUrlRaw = json.optString("apkUrl", "").trim()
+            val apkUrlRaw = if (json.isNull("apkUrl")) "" else json.optString("apkUrl", "").trim()
+            val validApkUrl = apkUrlRaw.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            val workerSha = json.optString("workerSha256", "").lowercase()
+            val workerUrlRaw = if (json.isNull("workerUrl")) "" else json.optString("workerUrl", "").trim()
+            val cacheBustedWorkerUrl = if (workerUrlRaw.isNotBlank() && workerSha.length >= 8 && !workerUrlRaw.contains("?")) {
+                "$workerUrlRaw?v=${workerSha.take(12)}"
+            } else {
+                workerUrlRaw
+            }
             OtaManifest(
                 workerVersion = json.optString("workerVersion", ""),
-                workerSha256 = json.optString("workerSha256", "").lowercase(),
-                workerUrl = json.optString("workerUrl", ""),
+                workerSha256 = workerSha,
+                workerUrl = cacheBustedWorkerUrl,
                 apkVersionCode = json.optInt("apkVersionCode", BuildConfig.VERSION_CODE),
                 apkVersionName = json.optString("apkVersionName", BuildConfig.VERSION_NAME),
-                apkUrl = apkUrlRaw.ifBlank { null },
-                releaseNotes = json.optString("releaseNotes", "")
+                apkUrl = validApkUrl,
+                releaseNotes = if (json.isNull("releaseNotes")) "" else json.optString("releaseNotes", "")
             )
         } catch (_: Exception) {
             null
@@ -125,37 +133,55 @@ object OtaUpdater {
         context: Context,
         apkUrl: String,
         onProgress: (Int) -> Unit
-    ): Boolean {
+    ): Pair<Boolean, String> {
+        if (!apkUrl.startsWith("https://") && !apkUrl.startsWith("http://")) {
+            return false to "Invalid APK download URL."
+        }
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val apkFile = File(dir, "otp-worker-update.apk")
-        val ok = downloadFile(apkUrl, apkFile, onProgress)
+        val (ok, errMsg) = downloadFileWithReason(apkUrl, apkFile, onProgress)
         if (!ok || !apkFile.exists() || apkFile.length() < 1024 * 100) {
-            return false
+            return false to (errMsg.ifBlank { "Incomplete APK download." })
         }
 
-        val contentUri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            apkFile
-        )
-        val installIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(contentUri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return try {
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(installIntent)
+            true to "Installer opened."
+        } catch (e: Exception) {
+            false to "Unable to open installer: ${e.message}"
         }
-        context.startActivity(installIntent)
-        return true
     }
 
     private fun downloadFile(urlStr: String, destination: File, onProgress: ((Int) -> Unit)?): Boolean {
+        return downloadFileWithReason(urlStr, destination, onProgress).first
+    }
+
+    private fun downloadFileWithReason(
+        urlStr: String,
+        destination: File,
+        onProgress: ((Int) -> Unit)?
+    ): Pair<Boolean, String> {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15000
-                readTimeout = 60000
+                connectTimeout = 20000
+                readTimeout = 90000
                 instanceFollowRedirects = true
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("Accept-Encoding", "identity")
             }
-            if (conn.responseCode !in 200..299) return false
+            val code = conn.responseCode
+            if (code !in 200..299) return false to "Server returned HTTP $code"
             val total = conn.contentLengthLong
             var readSoFar = 0L
             conn.inputStream.use { input ->
@@ -172,9 +198,9 @@ object OtaUpdater {
                     }
                 }
             }
-            true
-        } catch (_: Exception) {
-            false
+            true to "OK"
+        } catch (e: Exception) {
+            false to (e.message ?: "Network error")
         } finally {
             conn?.disconnect()
         }

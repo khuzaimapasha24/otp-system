@@ -13,7 +13,10 @@ export async function GET(req: NextRequest) {
     const manifest = JSON.parse(raw);
 
     const workerPath = manifest.workerPath || '/updates/worker.cjs';
-    const workerUrl = workerPath.startsWith('http') ? workerPath : `${origin}${workerPath}`;
+    const rawWorkerUrl = workerPath.startsWith('http') ? workerPath : `${origin}${workerPath}`;
+    const shaTag = String(manifest.workerSha256 || '').slice(0, 12);
+    const workerUrl =
+      shaTag && !rawWorkerUrl.includes('?') ? `${rawWorkerUrl}?v=${shaTag}` : rawWorkerUrl;
     const apkUrl = manifest.apkUrl
       ? manifest.apkUrl.startsWith('http')
         ? manifest.apkUrl

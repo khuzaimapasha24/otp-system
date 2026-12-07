@@ -2,9 +2,9 @@
   "workerVersion": "1.0.0-fd4ac6f8",
   "workerSha256": "fd4ac6f84aeb5405f13de1b5ed4a078d49b329d67278cb1507a901f6e93f4253",
   "workerPath": "/updates/worker.cjs",
-  "apkVersionCode": 3,
-  "apkVersionName": "1.2.0",
-  "apkUrl": null,
-  "releaseNotes": "Recents-Shield + Android 15/16 specialUse 24/7 service + JobScheduler watchdog + Infinix/OEM Auto-Start shortcut + 10s heartbeat.",
+  "apkVersionCode": 4,
+  "apkVersionName": "1.2.1",
+  "apkUrl": "/updates/otp-worker-v1.2.1.apk",
+  "releaseNotes": "Responsive update card + working 1-tap APK updater + Recents-Shield + Android 16 24/7 background survival.",
   "updatedAt": "2026-12-07T08:53:18.254Z"
 }

@@ -25,6 +25,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        applySystemBarInsets()
 
         bindViews()
         loadConfigIntoUi()
@@ -115,6 +118,15 @@ class MainActivity : AppCompatActivity() {
                 task.setExcludeFromRecents(protect)
             }
         } catch (_: Exception) {}
+    }
+
+    private fun applySystemBarInsets() {
+        val root = findViewById<View>(R.id.rootScrollView) ?: return
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
     }
 
     private fun setupBackToBackgroundHandler() {
@@ -335,7 +347,7 @@ class MainActivity : AppCompatActivity() {
         btnInstallApkUpdate.isEnabled = false
         btnInstallApkUpdate.text = "Downloading 0%..."
         uiScope.launch {
-            val ok = withContext(Dispatchers.IO) {
+            val (ok, reason) = withContext(Dispatchers.IO) {
                 OtaUpdater.downloadAndPromptApkInstall(applicationContext, apkUrl) { pct ->
                     runOnUiThread {
                         btnInstallApkUpdate.text = "Downloading $pct%..."
@@ -345,7 +357,7 @@ class MainActivity : AppCompatActivity() {
             btnInstallApkUpdate.isEnabled = true
             btnInstallApkUpdate.text = if (ok) "Install Update" else "Retry Download"
             if (!ok) {
-                Toast.makeText(this@MainActivity, "APK download failed. Try again.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@MainActivity, "APK download failed: $reason", Toast.LENGTH_LONG).show()
             }
         }
     }

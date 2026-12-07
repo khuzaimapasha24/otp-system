@@ -17,3 +17,4 @@ mobile-worker-apk/app/src/main/jniLibs/
 mobile-worker-apk/app/src/main/cpp/include/
 mobile-worker-apk/app/src/main/assets/worker.cjs
 mobile-worker-apk/app/src/main/assets/default_config.json
+web/public/updates/*.apk

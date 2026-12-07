@@ -1,15 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootScrollView"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#020617"
+    android:clipToPadding="false"
     android:fillViewport="true">
 
     <LinearLayout
+        android:id="@+id/rootContent"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="18dp">
+        android:padding="16dp">
 
         <!-- Header -->
         <LinearLayout
@@ -38,7 +41,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="v1.2.0 • 24/7 Recents-Shield + OTA"
+                    android:text="v1.2.1 • 24/7 Recents-Shield + OTA"
                     android:textColor="#94A3B8"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -62,9 +65,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="14dp"
-            android:background="@drawable/bg_badge_active"
+            android:background="@drawable/bg_card_update"
             android:orientation="vertical"
-            android:padding="14dp"
+            android:padding="16dp"
             android:visibility="gone">
 
             <TextView
@@ -73,14 +76,15 @@
                 android:layout_height="wrap_content"
                 android:text="New App Update Available!"
                 android:textColor="#ECFDF5"
-                android:textSize="14sp"
+                android:textSize="15sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvApkUpdateNotes"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="4dp"
+                android:lineSpacingExtra="2dp"
                 android:text="Tap below to download and update directly."
                 android:textColor="#A7F3D0"
                 android:textSize="12sp" />
@@ -88,13 +92,15 @@
             <Button
                 android:id="@+id/btnInstallApkUpdate"
                 android:layout_width="match_parent"
-                android:layout_height="40dp"
-                android:layout_marginTop="10dp"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
                 android:backgroundTint="#10B981"
+                android:minHeight="44dp"
+                android:paddingVertical="10dp"
                 android:text="Download &amp; Update App"
                 android:textAllCaps="false"
                 android:textColor="#022C22"
-                android:textSize="12sp"
+                android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -246,9 +252,14 @@
                 <Button
                     android:id="@+id/btnBatteryFix"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:backgroundTint="#1E293B"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:minHeight="42dp"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="8dp"
                     android:text="Allow 24/7 Battery"
                     android:textAllCaps="false"
                     android:textColor="#E2E8F0"
@@ -261,9 +272,14 @@
                 <Button
                     android:id="@+id/btnCheckUpdates"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:backgroundTint="#1E293B"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:minHeight="42dp"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="8dp"
                     android:text="Check Updates"
                     android:textAllCaps="false"
                     android:textColor="#38BDF8"
@@ -274,9 +290,11 @@
             <Button
                 android:id="@+id/btnOemAutoStart"
                 android:layout_width="match_parent"
-                android:layout_height="38dp"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:backgroundTint="#1E293B"
+                android:minHeight="42dp"
+                android:paddingVertical="8dp"
                 android:text="Fix Background Kill (Auto-Start Settings)"
                 android:textAllCaps="false"
                 android:textColor="#FBBF24"
@@ -286,7 +304,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="10dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -294,7 +312,10 @@
                     android:id="@+id/tvOtaStatus"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="10dp"
                     android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="2"
                     android:text="Auto-OTA checks every 15m"
                     android:textColor="#64748B"
                     android:textSize="11sp" />
