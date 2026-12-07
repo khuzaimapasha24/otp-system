@@ -2,6 +2,9 @@ whatsapp-worker/
 mobile-worker-apk/
 sdk/
 node_modules/
+**/node_modules/
+web/.next/
+web/.env*
 .git/
 *.log
 start-*
