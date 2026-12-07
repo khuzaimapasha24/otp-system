@@ -1,9 +1,14 @@
 import dotenv from 'dotenv';
+const envArg = process.argv.find((a) => a.startsWith('--env-file='));
+if (envArg) {
+  dotenv.config({ path: envArg.slice('--env-file='.length), override: true });
+}
 dotenv.config({ path: '.env' });
 dotenv.config({ path: '.env.local' });
 import crypto from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
+import { LeaderElection } from './leaderElection.js';
 import { startNeonBridge, stopNeonBridge } from './neonBridge.js';
 import { closeDbConnection } from './postgresAuthState.js';
 import { waPool } from './whatsapp.js';
@@ -21,7 +26,30 @@ const ENABLE_NEON_BRIDGE = (() => {
   if (raw === 'false' || raw === '0') return false;
   return !IS_CLOUD_HTTP_HOST;
 })();
+const ENABLE_LEADER_ELECTION = (() => {
+  const raw = (process.env.ENABLE_LEADER_ELECTION || '').trim().toLowerCase();
+  if (raw === 'false' || raw === '0') return false;
+  return ENABLE_NEON_BRIDGE;
+})();
+
 let bridgeActive = false;
+let isShuttingDown = false;
+
+const election = new LeaderElection({
+  onBecomeLeader: async () => {
+    if (isShuttingDown) return;
+    await waPool.initExistingSessions();
+    if (ENABLE_NEON_BRIDGE) {
+      const started = await startNeonBridge();
+      bridgeActive = Boolean(started);
+    }
+  },
+  onLoseLeadership: async () => {
+    stopNeonBridge();
+    bridgeActive = false;
+    waPool.shutdownAll();
+  },
+});
 
 if (!WORKER_SECRET) {
   console.warn(
@@ -60,25 +88,79 @@ function requireWorkerSecret(req, res, next) {
 
 // Public health check for Render, cron-job.org keep-alive, Hugging Face Spaces, and uptime pings
 app.get('/health', (_req, res) => {
-  waPool.ensureAliveAll();
+  const nodeState = election.getState();
+  if (!ENABLE_LEADER_ELECTION || nodeState.isLeader) {
+    waPool.ensureAliveAll();
+  }
   const sessions = waPool.getAllStatuses();
   const connectedCount = sessions.filter((s) => s.connected).length;
   res.json({
     ok: true,
     service: 'whatsapp-otp-worker',
+    role: ENABLE_LEADER_ELECTION ? nodeState.role : 'ACTIVE',
+    nodeId: nodeState.nodeId,
+    nodeName: nodeState.nodeName,
+    leaderName: nodeState.leaderName,
+    standbyCount: nodeState.standbyCount,
     sessionsCount: sessions.length,
     connectedCount,
+    otpSentCount: waPool.totalSentCount,
     bridgeActive,
     uptimeSeconds: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
   });
 });
 
+// Local loopback status endpoint for the Android Mobile Worker App UI
+app.get('/node-status', (req, res) => {
+  const ip = req.socket?.remoteAddress || '';
+  const isLoopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+  if (!isLoopback) {
+    return requireWorkerSecret(req, res, () => sendNodeStatus(res));
+  }
+  return sendNodeStatus(res);
+});
+
+// Local loopback graceful shutdown endpoint for the Android Mobile Worker App Stop button
+app.post('/shutdown', (req, res) => {
+  const ip = req.socket?.remoteAddress || '';
+  const isLoopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+  if (!isLoopback) {
+    return res.status(403).json({ error: 'Loopback only.' });
+  }
+  res.json({ ok: true, message: 'Shutting down gracefully and releasing leader lease...' });
+  setTimeout(() => shutdown('APP_STOP'), 100);
+});
+
+function sendNodeStatus(res) {
+  const nodeState = election.getState();
+  const sessions = waPool.getAllStatuses().map((s) => ({
+    sessionId: s.sessionId,
+    status: s.status,
+    connected: s.connected,
+    phone: s.user?.phone || null,
+    name: s.user?.name || null,
+    lastError: s.lastError || null,
+  }));
+  res.json({
+    ok: true,
+    ...nodeState,
+    bridgeActive,
+    otpSentCount: waPool.totalSentCount,
+    uptimeSeconds: Math.floor(process.uptime()),
+    sessions,
+    timestamp: new Date().toISOString(),
+  });
+}
+
 app.get('/', (_req, res) => {
+  const nodeState = election.getState();
   res.json({
     ok: true,
     service: 'whatsapp-otp-worker',
-    message: 'WhatsApp OTP Worker is operational (multi-session mode).',
+    role: ENABLE_LEADER_ELECTION ? nodeState.role : 'ACTIVE',
+    nodeName: nodeState.nodeName,
+    message: 'WhatsApp OTP Worker is operational (multi-session + failover mode).',
   });
 });
 
@@ -140,27 +222,43 @@ app.post('/reconnect', requireWorkerSecret, async (req, res) => {
 });
 
 const server = app.listen(PORT, '0.0.0.0', async () => {
-  console.log(`[SERVER] WhatsApp Worker listening on port ${PORT}`);
-  await waPool.initExistingSessions();
-  if (ENABLE_NEON_BRIDGE) {
-    startNeonBridge()
-      .then((started) => {
-        bridgeActive = Boolean(started);
-      })
-      .catch((err) => {
-        console.error('[BRIDGE] Failed to start Neon bridge:', err.message);
-      });
+  console.log(`[SERVER] WhatsApp Worker listening on port ${PORT} (node=${election.nodeName})`);
+  if (ENABLE_LEADER_ELECTION) {
+    election.start().catch((err) => {
+      console.error('[LEADER] Failed to start leader election:', err.message);
+    });
   } else {
-    console.log('[BRIDGE] Neon polling bridge disabled (Direct HTTPS mode — zero idle Neon compute).');
+    await waPool.initExistingSessions();
+    if (ENABLE_NEON_BRIDGE) {
+      startNeonBridge()
+        .then((started) => {
+          bridgeActive = Boolean(started);
+        })
+        .catch((err) => {
+          console.error('[BRIDGE] Failed to start Neon bridge:', err.message);
+        });
+    } else {
+      console.log('[BRIDGE] Neon polling bridge disabled (Direct HTTPS mode — zero idle Neon compute).');
+    }
   }
 });
 
 async function shutdown(signal) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
   console.log(`[SERVER] Received ${signal}, shutting down gracefully...`);
-  stopNeonBridge();
-  waPool.shutdownAll();
   const forceExitTimer = setTimeout(() => process.exit(0), 5000);
   forceExitTimer.unref();
+  try {
+    if (ENABLE_LEADER_ELECTION) {
+      await election.stop();
+    } else {
+      stopNeonBridge();
+      waPool.shutdownAll();
+    }
+  } catch {
+    // ignore
+  }
   server.close(async () => {
     await closeDbConnection();
     process.exit(0);

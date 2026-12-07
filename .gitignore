@@ -8,3 +8,11 @@ web/.local-logs.json
 worker-live.log
 *.log
 .DS_Store
+whatsapp-worker/dist/
+mobile-worker-apk/.gradle/
+mobile-worker-apk/local.properties
+mobile-worker-apk/app/build/
+mobile-worker-apk/app/.cxx/
+mobile-worker-apk/app/src/main/jniLibs/
+mobile-worker-apk/app/src/main/cpp/include/
+mobile-worker-apk/app/src/main/assets/worker.cjs

@@ -390,6 +390,7 @@ class WhatsAppSession {
         const sent = await this.sock.sendMessage(targetJid, { text: job.message });
         const masked = `+${job.phone.slice(0, 4)}****${job.phone.slice(-3)}`;
         console.log(`[WA:${this.sessionId}] Sent message to ${masked} in ${Date.now() - t0}ms`);
+        waPool.totalSentCount += 1;
         job.resolve({
           messageId: sent?.key?.id || null,
           jid: targetJid,
@@ -413,6 +414,7 @@ class WhatsAppSessionPool {
   constructor() {
     this.sessions = new Map();
     this.stateListeners = new Set();
+    this.totalSentCount = 0;
   }
 
   onStateChange(listener) {
@@ -493,6 +495,7 @@ class WhatsAppSessionPool {
     for (const session of this.sessions.values()) {
       session.shutdown();
     }
+    this.sessions.clear();
   }
 }
 
