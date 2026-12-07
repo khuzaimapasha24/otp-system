@@ -1,0 +1,10 @@
+{
+  "workerVersion": "1.0.0-ec535af4",
+  "workerSha256": "ec535af48ae92a27b3292128acd2294febd84de4fba4760e99bb1eb64f9cc200",
+  "workerPath": "/updates/worker.cjs",
+  "apkVersionCode": 2,
+  "apkVersionName": "1.1.0",
+  "apkUrl": null,
+  "releaseNotes": "Background swipe-close survival + silent OTA worker auto-updates + persistent OTP stats.",
+  "updatedAt": "2026-12-07T08:09:59.151Z"
+}

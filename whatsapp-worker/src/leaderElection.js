@@ -14,13 +14,14 @@ function defaultNodeId() {
 }
 
 export class LeaderElection {
-  constructor({ onBecomeLeader, onLoseLeadership, onStatusChange } = {}) {
+  constructor({ onBecomeLeader, onLoseLeadership, onStatusChange, getSentCount } = {}) {
     this.nodeId = (process.env.WORKER_NODE_ID || '').trim() || defaultNodeId();
     this.nodeName = (process.env.WORKER_NODE_NAME || '').trim() || os.hostname() || 'OTP Worker Node';
     this.platform = (process.env.WORKER_PLATFORM || '').trim() || `${os.platform()}/${os.arch()}`;
     this.onBecomeLeader = onBecomeLeader;
     this.onLoseLeadership = onLoseLeadership;
     this.onStatusChange = onStatusChange;
+    this.getSentCount = getSentCount || (() => 0);
 
     this.role = 'STARTING'; // STARTING | ACTIVE | STANDBY | STOPPED
     this.leaderId = null;
@@ -66,21 +67,38 @@ export class LeaderElection {
         node_name TEXT NOT NULL,
         role TEXT NOT NULL DEFAULT 'STANDBY',
         platform TEXT,
+        otp_sent_count INTEGER NOT NULL DEFAULT 0,
         last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE wa_worker_nodes ADD COLUMN IF NOT EXISTS otp_sent_count INTEGER NOT NULL DEFAULT 0;
     `);
   }
 
-  async registerNode(pool, role) {
+  async loadSavedSentCount() {
+    try {
+      const pool = await getPgPool();
+      if (!pool) return 0;
+      const { rows } = await pool.query(
+        `SELECT otp_sent_count FROM wa_worker_nodes WHERE node_id = $1 LIMIT 1`,
+        [this.nodeId]
+      );
+      return Number(rows[0]?.otp_sent_count || 0);
+    } catch {
+      return 0;
+    }
+  }
+
+  async registerNode(pool, role, otpSentCount = 0) {
     await pool.query(
-      `INSERT INTO wa_worker_nodes (node_id, node_name, role, platform, last_seen_at)
-       VALUES ($1, $2, $3, $4, NOW())
+      `INSERT INTO wa_worker_nodes (node_id, node_name, role, platform, otp_sent_count, last_seen_at)
+       VALUES ($1, $2, $3, $4, $5, NOW())
        ON CONFLICT (node_id) DO UPDATE SET
          node_name = EXCLUDED.node_name,
          role = EXCLUDED.role,
          platform = EXCLUDED.platform,
+         otp_sent_count = GREATEST(wa_worker_nodes.otp_sent_count, EXCLUDED.otp_sent_count),
          last_seen_at = NOW()`,
-      [this.nodeId, this.nodeName, role, this.platform]
+      [this.nodeId, this.nodeName, role, this.platform, Number(otpSentCount || 0)]
     );
   }
 
@@ -150,7 +168,7 @@ export class LeaderElection {
           : null;
         this.role = 'ACTIVE';
         this.lastError = null;
-        await this.registerNode(pool, 'ACTIVE');
+        await this.registerNode(pool, 'ACTIVE', this.getSentCount());
         await this.refreshOnlineNodes(pool);
 
         if (prevRole !== 'ACTIVE') {
@@ -170,7 +188,7 @@ export class LeaderElection {
           : null;
         this.role = 'STANDBY';
         this.lastError = null;
-        await this.registerNode(pool, 'STANDBY');
+        await this.registerNode(pool, 'STANDBY', this.getSentCount());
         await this.refreshOnlineNodes(pool);
 
         if (prevRole === 'ACTIVE') {
@@ -234,7 +252,10 @@ export class LeaderElection {
           `DELETE FROM wa_worker_lease WHERE lease_key = $1 AND holder_id = $2`,
           [LEASE_KEY, this.nodeId]
         );
-        await pool.query(`DELETE FROM wa_worker_nodes WHERE node_id = $1`, [this.nodeId]);
+        await pool.query(
+          `UPDATE wa_worker_nodes SET role = 'STOPPED', otp_sent_count = GREATEST(otp_sent_count, $2) WHERE node_id = $1`,
+          [this.nodeId, Number(this.getSentCount() || 0)]
+        );
       }
     } catch {
       // ignore cleanup errors on shutdown

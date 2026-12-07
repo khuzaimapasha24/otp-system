@@ -12,8 +12,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -33,7 +35,12 @@ import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var tvVersionSubtitle: TextView
     private lateinit var tvRoleBadge: TextView
+    private lateinit var cardApkUpdate: LinearLayout
+    private lateinit var tvApkUpdateTitle: TextView
+    private lateinit var tvApkUpdateNotes: TextView
+    private lateinit var btnInstallApkUpdate: Button
     private lateinit var tvStatusHeadline: TextView
     private lateinit var tvStatusDetail: TextView
     private lateinit var tvWaPhone: TextView
@@ -41,6 +48,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvOnlineNodes: TextView
     private lateinit var btnToggleWorker: Button
     private lateinit var btnBatteryFix: Button
+    private lateinit var btnCheckUpdates: Button
+    private lateinit var tvOtaStatus: TextView
     private lateinit var swAutoStart: SwitchCompat
     private lateinit var etDeviceName: EditText
     private lateinit var etDatabaseUrl: EditText
@@ -54,6 +63,8 @@ class MainActivity : AppCompatActivity() {
     private var pollJob: Job? = null
     private var workerOnline = false
     private var currentConfig: WorkerConfigData? = null
+    private var pendingApkUrl: String? = null
+    private var autoRevivedThisResume = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,10 +75,12 @@ class MainActivity : AppCompatActivity() {
         setupListeners()
         requestNotificationPermissionIfNeeded()
         updateBatteryButtonState()
+        checkUpdatesInBackground(silent = true)
     }
 
     override fun onResume() {
         super.onResume()
+        autoRevivedThisResume = false
         updateBatteryButtonState()
         startPollingStatus()
     }
@@ -78,7 +91,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        tvVersionSubtitle = findViewById(R.id.tvVersionSubtitle)
         tvRoleBadge = findViewById(R.id.tvRoleBadge)
+        cardApkUpdate = findViewById(R.id.cardApkUpdate)
+        tvApkUpdateTitle = findViewById(R.id.tvApkUpdateTitle)
+        tvApkUpdateNotes = findViewById(R.id.tvApkUpdateNotes)
+        btnInstallApkUpdate = findViewById(R.id.btnInstallApkUpdate)
         tvStatusHeadline = findViewById(R.id.tvStatusHeadline)
         tvStatusDetail = findViewById(R.id.tvStatusDetail)
         tvWaPhone = findViewById(R.id.tvWaPhone)
@@ -86,6 +104,8 @@ class MainActivity : AppCompatActivity() {
         tvOnlineNodes = findViewById(R.id.tvOnlineNodes)
         btnToggleWorker = findViewById(R.id.btnToggleWorker)
         btnBatteryFix = findViewById(R.id.btnBatteryFix)
+        btnCheckUpdates = findViewById(R.id.btnCheckUpdates)
+        tvOtaStatus = findViewById(R.id.tvOtaStatus)
         swAutoStart = findViewById(R.id.swAutoStart)
         etDeviceName = findViewById(R.id.etDeviceName)
         etDatabaseUrl = findViewById(R.id.etDatabaseUrl)
@@ -99,14 +119,20 @@ class MainActivity : AppCompatActivity() {
     private fun loadConfigIntoUi() {
         val cfg = WorkerConfig.load(this)
         currentConfig = cfg
+        tvVersionSubtitle.text = "v${BuildConfig.VERSION_NAME} • Worker: ${cfg.workerVersion}"
         etDeviceName.setText(cfg.deviceName)
         etDatabaseUrl.setText(cfg.databaseUrl)
         etWorkerSecret.setText(cfg.workerSecret)
         swAutoStart.isChecked = cfg.autoStart
+
+        // Show saved stats immediately so reopening app never flashes zeroes
+        if (cfg.lastPhone.isNotBlank()) tvWaPhone.text = "+${cfg.lastPhone}"
+        tvOtpCount.text = cfg.lastOtpCount.toString()
+        tvOnlineNodes.text = cfg.lastOnlineNodes.toString()
     }
 
     private fun saveConfigFromUi(): WorkerConfigData {
-        val base = currentConfig ?: WorkerConfig.load(this)
+        val base = WorkerConfig.load(this)
         val updated = base.copy(
             deviceName = etDeviceName.text.toString().trim().ifEmpty { base.deviceName },
             databaseUrl = etDatabaseUrl.text.toString().trim(),
@@ -121,7 +147,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupListeners() {
         btnSaveConfig.setOnClickListener {
             saveConfigFromUi()
-            Toast.makeText(this, "Config saved! Restart worker if already running.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Config saved!", Toast.LENGTH_SHORT).show()
         }
 
         swAutoStart.setOnCheckedChangeListener { _, _ ->
@@ -160,18 +186,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnToggleWorker.setOnClickListener {
-            if (workerOnline) {
+            val cfg = WorkerConfig.load(this)
+            if (workerOnline || cfg.shouldRun) {
+                WorkerConfig.setShouldRun(this, false)
                 val stopIntent = Intent(this, WorkerForegroundService::class.java).apply {
                     action = WorkerForegroundService.ACTION_STOP
                 }
                 startService(stopIntent)
                 Toast.makeText(this, "Stopping worker & releasing leader lease...", Toast.LENGTH_SHORT).show()
             } else {
-                val cfg = saveConfigFromUi()
-                if (cfg.databaseUrl.isBlank()) {
+                val saved = saveConfigFromUi()
+                if (saved.databaseUrl.isBlank()) {
                     Toast.makeText(this, "Please enter DATABASE_URL first!", Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
+                WorkerConfig.setShouldRun(this, true)
                 val startIntent = Intent(this, WorkerForegroundService::class.java).apply {
                     action = WorkerForegroundService.ACTION_START
                 }
@@ -184,11 +213,92 @@ class MainActivity : AppCompatActivity() {
             requestIgnoreBatteryOptimizations()
         }
 
+        btnCheckUpdates.setOnClickListener {
+            checkUpdatesInBackground(silent = false)
+        }
+
+        btnInstallApkUpdate.setOnClickListener {
+            val url = pendingApkUrl ?: return@setOnClickListener
+            downloadAndInstallApk(url)
+        }
+
         tvClearLogs.setOnClickListener {
             try {
                 WorkerConfig.logFile(this).writeText("")
                 tvLogs.text = "Logs cleared."
             } catch (_: Exception) {}
+        }
+    }
+
+    private fun checkUpdatesInBackground(silent: Boolean) {
+        if (!silent) {
+            btnCheckUpdates.isEnabled = false
+            btnCheckUpdates.text = "Checking..."
+            tvOtaStatus.text = "Checking Vercel OTA server..."
+        }
+        uiScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                OtaUpdater.checkAndApplyWorkerOta(applicationContext)
+            }
+            btnCheckUpdates.isEnabled = true
+            btnCheckUpdates.text = "Check Updates"
+            tvOtaStatus.text = result.message
+
+            val updatedCfg = WorkerConfig.load(this@MainActivity)
+            tvVersionSubtitle.text = "v${BuildConfig.VERSION_NAME} • Worker: ${updatedCfg.workerVersion}"
+
+            if (result.workerUpdated) {
+                Toast.makeText(this@MainActivity, result.message, Toast.LENGTH_LONG).show()
+                if (workerOnline || updatedCfg.shouldRun) {
+                    val restartIntent = Intent(this@MainActivity, WorkerForegroundService::class.java).apply {
+                        action = WorkerForegroundService.ACTION_RESTART_FOR_OTA
+                    }
+                    startService(restartIntent)
+                }
+            } else if (!silent) {
+                Toast.makeText(this@MainActivity, result.message, Toast.LENGTH_SHORT).show()
+            }
+
+            if (result.apkUpdateAvailable && result.manifest != null) {
+                pendingApkUrl = result.manifest.apkUrl
+                tvApkUpdateTitle.text = "App Update v${result.manifest.apkVersionName} Available"
+                tvApkUpdateNotes.text = result.manifest.releaseNotes.ifBlank {
+                    "Tap below to download and install the latest APK update."
+                }
+                cardApkUpdate.visibility = View.VISIBLE
+            } else {
+                cardApkUpdate.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun downloadAndInstallApk(apkUrl: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(this, "Please allow 'Install unknown apps' for OTP Worker, then tap Update again.", Toast.LENGTH_LONG).show()
+            try {
+                val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(permIntent)
+            } catch (_: Exception) {}
+            return
+        }
+
+        btnInstallApkUpdate.isEnabled = false
+        btnInstallApkUpdate.text = "Downloading 0%..."
+        uiScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                OtaUpdater.downloadAndPromptApkInstall(applicationContext, apkUrl) { pct ->
+                    runOnUiThread {
+                        btnInstallApkUpdate.text = "Downloading $pct%..."
+                    }
+                }
+            }
+            btnInstallApkUpdate.isEnabled = true
+            btnInstallApkUpdate.text = if (ok) "Install Update" else "Retry Download"
+            if (!ok) {
+                Toast.makeText(this@MainActivity, "APK download failed. Try again.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -239,7 +349,8 @@ class MainActivity : AppCompatActivity() {
             while (isActive) {
                 val statusJson = withContext(Dispatchers.IO) { fetchLocalNodeStatus() }
                 val logsTail = withContext(Dispatchers.IO) { readLogTail() }
-                renderState(statusJson, logsTail)
+                val cfg = withContext(Dispatchers.IO) { WorkerConfig.load(this@MainActivity) }
+                renderState(statusJson, logsTail, cfg)
                 delay(2000)
             }
         }
@@ -275,18 +386,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderState(json: JSONObject?, logsTail: String) {
+    private fun renderState(json: JSONObject?, logsTail: String, cfg: WorkerConfigData) {
         tvLogs.text = logsTail
+        tvVersionSubtitle.text = "v${BuildConfig.VERSION_NAME} • Worker: ${cfg.workerVersion}"
 
         if (json == null) {
             workerOnline = false
+
+            // If user wanted worker running, auto-revive immediately instead of resetting to STOPPED!
+            if (cfg.shouldRun && cfg.databaseUrl.isNotBlank()) {
+                if (!autoRevivedThisResume) {
+                    autoRevivedThisResume = true
+                    val startIntent = Intent(this, WorkerForegroundService::class.java).apply {
+                        action = WorkerForegroundService.ACTION_START
+                    }
+                    try {
+                        ContextCompat.startForegroundService(this, startIntent)
+                    } catch (_: Exception) {}
+                }
+                tvRoleBadge.text = "STARTING"
+                tvRoleBadge.setBackgroundResource(R.drawable.bg_badge_standby)
+                tvRoleBadge.setTextColor(Color.parseColor("#FDE68A"))
+                tvStatusHeadline.text = "Starting 24/7 Worker..."
+                tvStatusDetail.text = "Booting embedded Node.js runtime & reconnecting to Supabase..."
+                tvWaPhone.text = if (cfg.lastPhone.isNotBlank()) "+${cfg.lastPhone}" else "Connecting..."
+                tvOtpCount.text = cfg.lastOtpCount.toString()
+                tvOnlineNodes.text = cfg.lastOnlineNodes.toString()
+                btnToggleWorker.text = "Stop Worker"
+                btnToggleWorker.setBackgroundColor(Color.parseColor("#E11D48"))
+                btnToggleWorker.setTextColor(Color.parseColor("#FFFFFF"))
+                return
+            }
+
             tvRoleBadge.text = "STOPPED"
             tvRoleBadge.setBackgroundResource(R.drawable.bg_badge_stopped)
             tvRoleBadge.setTextColor(Color.parseColor("#CBD5E1"))
             tvStatusHeadline.text = "Worker Offline"
-            tvStatusDetail.text = "Tap Start 24/7 Worker below to join the multi-phone OTP failover cluster."
-            tvWaPhone.text = "—"
-            tvOtpCount.text = "0"
+            tvStatusDetail.text = "Tap Start 24/7 Worker below. Once started, it keeps running even if you close this app."
+            tvWaPhone.text = if (cfg.lastPhone.isNotBlank()) "+${cfg.lastPhone}" else "—"
+            tvOtpCount.text = cfg.lastOtpCount.toString()
             tvOnlineNodes.text = "0"
             btnToggleWorker.text = "Start 24/7 Worker"
             btnToggleWorker.setBackgroundColor(Color.parseColor("#10B981"))
@@ -297,13 +435,13 @@ class MainActivity : AppCompatActivity() {
         workerOnline = true
         val role = json.optString("role", "STARTING")
         val leaderName = json.optString("leaderName", "Unknown")
-        val otpSent = json.optInt("otpSentCount", 0)
+        val otpSent = maxOf(cfg.lastOtpCount, json.optInt("otpSentCount", 0))
         val onlineNodesArr = json.optJSONArray("onlineNodes")
         val onlineCount = onlineNodesArr?.length() ?: 1
         val uptimeSec = json.optInt("uptimeSeconds", 0)
         val lastErr = json.optString("lastError", "")
 
-        var waLabel = "Waiting QR"
+        var waLabel = if (cfg.lastPhone.isNotBlank()) "+${cfg.lastPhone}" else "Waiting QR"
         val sessions = json.optJSONArray("sessions")
         if (sessions != null && sessions.length() > 0) {
             for (i in 0 until sessions.length()) {
@@ -326,9 +464,9 @@ class MainActivity : AppCompatActivity() {
                 tvStatusHeadline.text = "Delivering Live OTPs (${formatUptime(uptimeSec)})"
                 val standby = (onlineCount - 1).coerceAtLeast(0)
                 tvStatusDetail.text = if (standby > 0) {
-                    "This phone is the Active Leader. $standby standby phone(s) ready for automatic failover."
+                    "Active Leader • $standby standby phone(s) ready. Safe to close app — runs 24/7."
                 } else {
-                    "This phone is the Active Leader. Install this APK on another phone for automatic failover."
+                    "Active Leader • Safe to close app — keeps running 24/7 in background."
                 }
             }
             "STANDBY" -> {
@@ -336,7 +474,7 @@ class MainActivity : AppCompatActivity() {
                 tvRoleBadge.setBackgroundResource(R.drawable.bg_badge_standby)
                 tvRoleBadge.setTextColor(Color.parseColor("#7DD3FC"))
                 tvStatusHeadline.text = "Hot Standby Ready (${formatUptime(uptimeSec)})"
-                tvStatusDetail.text = "Watching leader \"$leaderName\". Will auto-takeover in ~25s if leader goes offline."
+                tvStatusDetail.text = "Watching leader \"$leaderName\". Auto-takeover in ~25s if leader goes offline."
             }
             else -> {
                 tvRoleBadge.text = "STARTING"

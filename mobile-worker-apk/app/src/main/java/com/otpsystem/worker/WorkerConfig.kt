@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.UUID
 
 data class WorkerConfigData(
@@ -11,7 +12,13 @@ data class WorkerConfigData(
     val deviceName: String,
     val databaseUrl: String,
     val workerSecret: String,
-    val autoStart: Boolean
+    val autoStart: Boolean,
+    val shouldRun: Boolean,
+    val updateServerUrl: String,
+    val workerVersion: String,
+    val lastPhone: String,
+    val lastOtpCount: Int,
+    val lastOnlineNodes: Int
 )
 
 object WorkerConfig {
@@ -19,10 +26,12 @@ object WorkerConfig {
     private const val ENV_FILE = "worker.env"
     private const val LOG_FILE = "worker.log"
     private const val SCRIPT_FILE = "worker.cjs"
+    private const val DEFAULT_UPDATE_URL = "https://whatsapp-otp-system.vercel.app"
 
     fun envFile(context: Context): File = File(context.filesDir, ENV_FILE)
     fun logFile(context: Context): File = File(context.filesDir, LOG_FILE)
     fun scriptFile(context: Context): File = File(context.filesDir, SCRIPT_FILE)
+    fun backupScriptFile(context: Context): File = File(context.filesDir, "$SCRIPT_FILE.bak")
 
     private fun defaultDeviceName(): String {
         val m = Build.MANUFACTURER.orEmpty().trim()
@@ -50,6 +59,7 @@ object WorkerConfig {
         }
     }
 
+    @Synchronized
     fun load(context: Context): WorkerConfigData {
         val file = File(context.filesDir, CONFIG_FILE)
         val (defDbUrl, defSecret) = loadBundledDefaults(context)
@@ -59,7 +69,13 @@ object WorkerConfig {
                 deviceName = defaultDeviceName(),
                 databaseUrl = defDbUrl,
                 workerSecret = defSecret,
-                autoStart = true
+                autoStart = true,
+                shouldRun = false,
+                updateServerUrl = DEFAULT_UPDATE_URL,
+                workerVersion = "bundled-${BuildConfig.VERSION_NAME}",
+                lastPhone = "",
+                lastOtpCount = 0,
+                lastOnlineNodes = 0
             )
             save(context, fresh)
             return fresh
@@ -71,7 +87,13 @@ object WorkerConfig {
                 deviceName = json.optString("deviceName").ifBlank { defaultDeviceName() },
                 databaseUrl = json.optString("databaseUrl").trim().ifBlank { defDbUrl },
                 workerSecret = json.optString("workerSecret").trim().ifBlank { defSecret },
-                autoStart = json.optBoolean("autoStart", true)
+                autoStart = json.optBoolean("autoStart", true),
+                shouldRun = json.optBoolean("shouldRun", false),
+                updateServerUrl = json.optString("updateServerUrl").trim().ifBlank { DEFAULT_UPDATE_URL },
+                workerVersion = json.optString("workerVersion").ifBlank { "bundled-${BuildConfig.VERSION_NAME}" },
+                lastPhone = json.optString("lastPhone", ""),
+                lastOtpCount = json.optInt("lastOtpCount", 0),
+                lastOnlineNodes = json.optInt("lastOnlineNodes", 0)
             )
         } catch (_: Exception) {
             WorkerConfigData(
@@ -79,11 +101,18 @@ object WorkerConfig {
                 deviceName = defaultDeviceName(),
                 databaseUrl = defDbUrl,
                 workerSecret = defSecret,
-                autoStart = true
+                autoStart = true,
+                shouldRun = false,
+                updateServerUrl = DEFAULT_UPDATE_URL,
+                workerVersion = "bundled-${BuildConfig.VERSION_NAME}",
+                lastPhone = "",
+                lastOtpCount = 0,
+                lastOnlineNodes = 0
             )
         }
     }
 
+    @Synchronized
     fun save(context: Context, data: WorkerConfigData) {
         val json = JSONObject().apply {
             put("nodeId", data.nodeId)
@@ -91,8 +120,17 @@ object WorkerConfig {
             put("databaseUrl", data.databaseUrl)
             put("workerSecret", data.workerSecret)
             put("autoStart", data.autoStart)
+            put("shouldRun", data.shouldRun)
+            put("updateServerUrl", data.updateServerUrl)
+            put("workerVersion", data.workerVersion)
+            put("lastPhone", data.lastPhone)
+            put("lastOtpCount", data.lastOtpCount)
+            put("lastOnlineNodes", data.lastOnlineNodes)
         }
-        File(context.filesDir, CONFIG_FILE).writeText(json.toString(2))
+        val tmp = File(context.filesDir, "$CONFIG_FILE.tmp")
+        val dst = File(context.filesDir, CONFIG_FILE)
+        tmp.writeText(json.toString(2))
+        tmp.renameTo(dst)
 
         val envText = buildString {
             appendLine("PORT=4000")
@@ -109,17 +147,58 @@ object WorkerConfig {
         envFile(context).writeText(envText)
     }
 
+    @Synchronized
+    fun setShouldRun(context: Context, shouldRun: Boolean) {
+        val cur = load(context)
+        if (cur.shouldRun != shouldRun) {
+            save(context, cur.copy(shouldRun = shouldRun))
+        }
+    }
+
+    @Synchronized
+    fun updateLastStats(context: Context, phone: String, otpCount: Int, onlineNodes: Int) {
+        val cur = load(context)
+        val mergedOtp = maxOf(cur.lastOtpCount, otpCount)
+        val mergedPhone = phone.ifBlank { cur.lastPhone }
+        if (cur.lastPhone != mergedPhone || cur.lastOtpCount != mergedOtp || cur.lastOnlineNodes != onlineNodes) {
+            save(context, cur.copy(lastPhone = mergedPhone, lastOtpCount = mergedOtp, lastOnlineNodes = onlineNodes))
+        }
+    }
+
+    @Synchronized
+    fun setWorkerVersion(context: Context, version: String) {
+        val cur = load(context)
+        save(context, cur.copy(workerVersion = version))
+    }
+
+    fun sha256OfFile(file: File): String {
+        if (!file.exists()) return ""
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
     fun ensureWorkerBundleExtracted(context: Context): File {
         val target = scriptFile(context)
-        val versionMarker = File(context.filesDir, "worker_bundle_version.txt")
-        val appVersion = "${Build.TIME}-${context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime}"
-        if (!target.exists() || !versionMarker.exists() || versionMarker.readText() != appVersion) {
+        val apkVersionMarker = File(context.filesDir, "apk_version_code.txt")
+        val currentApkCode = BuildConfig.VERSION_CODE.toString()
+        val lastExtractedCode = if (apkVersionMarker.exists()) apkVersionMarker.readText().trim() else ""
+
+        // Extract bundled asset only on first install or when a newer APK itself was installed
+        if (!target.exists() || target.length() < 1000 || lastExtractedCode != currentApkCode) {
             context.assets.open(SCRIPT_FILE).use { input ->
                 target.outputStream().use { output ->
                     input.copyTo(output)
                 }
             }
-            versionMarker.writeText(appVersion)
+            apkVersionMarker.writeText(currentApkCode)
         }
         return target
     }

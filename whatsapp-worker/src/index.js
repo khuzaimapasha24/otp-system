@@ -36,8 +36,13 @@ let bridgeActive = false;
 let isShuttingDown = false;
 
 const election = new LeaderElection({
+  getSentCount: () => waPool.totalSentCount,
   onBecomeLeader: async () => {
     if (isShuttingDown) return;
+    const savedCount = await election.loadSavedSentCount();
+    if (savedCount > waPool.totalSentCount) {
+      waPool.totalSentCount = savedCount;
+    }
     await waPool.initExistingSessions();
     if (ENABLE_NEON_BRIDGE) {
       const started = await startNeonBridge();
