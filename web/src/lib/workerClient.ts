@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { getDbPool } from './db';
 
-const WORKER_HEARTBEAT_TTL_SECONDS = 75;
+const WORKER_HEARTBEAT_TTL_SECONDS = 120;
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -11,28 +11,37 @@ async function getBridgeWorkerOnline(sessionId?: string): Promise<{
   pool: NonNullable<Awaited<ReturnType<typeof getDbPool>>>;
   isFresh: boolean;
 } | null> {
-  const pool = await getDbPool();
-  if (!pool) return null;
-
-  // In multi-tenant mobile mode, each user's phone heartbeats their own wa_worker_state row (id = sessionId).
-  // Also allow legacy global worker ('__worker__', 'primary') or any active worker when listing /sessions.
   const idsToCheck =
     sessionId && sessionId !== 'default'
       ? [sessionId, '__worker__', 'primary']
       : ['__worker__', 'primary'];
 
-  const { rows } = await pool.query(
-    `SELECT EXTRACT(EPOCH FROM (NOW() - heartbeat_at)) AS age_seconds
-     FROM wa_worker_state
-     WHERE id = ANY($1::text[])
-     ORDER BY (id = $2) DESC, heartbeat_at DESC
-     LIMIT 1`,
-    [idsToCheck, sessionId || '__worker__']
-  );
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const pool = await getDbPool();
+      if (!pool) return null;
 
-  if (!rows[0]) return null;
-  const ageSeconds = Number(rows[0].age_seconds ?? 9999);
-  return { pool, isFresh: ageSeconds <= WORKER_HEARTBEAT_TTL_SECONDS };
+      const { rows } = await pool.query(
+        `SELECT EXTRACT(EPOCH FROM (NOW() - heartbeat_at)) AS age_seconds
+         FROM wa_worker_state
+         WHERE id = ANY($1::text[])
+         ORDER BY (id = $2) DESC, heartbeat_at DESC
+         LIMIT 1`,
+        [idsToCheck, sessionId || '__worker__']
+      );
+
+      if (!rows[0]) return null;
+      const ageSeconds = Number(rows[0].age_seconds ?? 9999);
+      return { pool, isFresh: ageSeconds <= WORKER_HEARTBEAT_TTL_SECONDS };
+    } catch (err) {
+      if (attempt === 0) {
+        await sleep(250);
+        continue;
+      }
+      throw err;
+    }
+  }
+  return null;
 }
 
 async function getBridgeSessionState(

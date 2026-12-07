@@ -152,18 +152,27 @@ async function ensureSchema(pool: Pool): Promise<void> {
 }
 
 export async function getDbPool(): Promise<Pool | null> {
-  const connectionString = process.env.DATABASE_URL?.trim();
-  if (!connectionString) return null;
+  const rawUrl = process.env.DATABASE_URL?.trim();
+  if (!rawUrl) return null;
+
+  // Supabase Session Pooler (port 5432) caps at 15 total clients and throws EMAXCONNSESSION under
+  // Vercel serverless concurrency. Automatically route *.pooler.supabase.com to Transaction Mode (6543)
+  // which supports 200+ concurrent clients and releases slots after every stateless query.
+  const connectionString = rawUrl.replace(/(\.pooler\.supabase\.com):5432(\/|\?|$)/i, '$1:6543$2');
 
   if (!global._pgPool) {
     const isLocal =
       connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
     global._pgPool = new Pool({
       connectionString,
-      max: 5,
-      idleTimeoutMillis: 30000,
+      max: 3,
+      idleTimeoutMillis: 5000,
       connectionTimeoutMillis: 10000,
+      allowExitOnIdle: true,
       ssl: isLocal ? false : { rejectUnauthorized: false },
+    });
+    global._pgPool.on('error', (err) => {
+      console.warn('[DB] Idle pool client warning:', err.message);
     });
   }
 

@@ -97,7 +97,7 @@ export class CloudMobileBridge {
       this.heartbeat();
     }, 10000);
 
-    const pollIntervalMs = Math.max(800, Number(process.env.CLOUD_POLL_INTERVAL_MS || 1500));
+    const pollIntervalMs = Math.max(1000, Number(process.env.CLOUD_POLL_INTERVAL_MS || 2500));
     this.pollTimer = setInterval(() => {
       this.pollJobs();
     }, pollIntervalMs);

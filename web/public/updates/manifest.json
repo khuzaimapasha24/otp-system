@@ -1,10 +1,10 @@
 {
-  "workerVersion": "1.0.0-533f4b10",
-  "workerSha256": "533f4b10f708b5e196d0eec3441cb13df81da048b76f7d550f18b77a0b1cf279",
+  "workerVersion": "1.0.0-bd2c13f0",
+  "workerSha256": "bd2c13f040a2596eada19e16446366b5c2625211823e681224b8284311e7122d",
   "workerPath": "/updates/worker.cjs",
   "apkVersionCode": 11,
   "apkVersionName": "2.0.2",
   "apkUrl": "/updates/otp-worker-v2.0.2.apk",
   "releaseNotes": "Sign in with Email OR Phone Number on both Web & App + Show/Hide Password toggle on Mobile Login screen.",
-  "updatedAt": "2026-12-07T13:00:01.670Z"
+  "updatedAt": "2026-12-07T13:56:52.622Z"
 }
