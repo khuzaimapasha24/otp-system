@@ -38,7 +38,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="v1.1.0 • Auto-OTA Enabled"
+                    android:text="v1.2.0 • 24/7 Recents-Shield + OTA"
                     android:textColor="#94A3B8"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -269,6 +269,18 @@
                     android:textColor="#38BDF8"
                     android:textSize="12sp" />
             </LinearLayout>
+
+            <!-- OEM Auto-Start / Background Permission Shortcut (Infinix / Tecno / Xiaomi / Samsung) -->
+            <Button
+                android:id="@+id/btnOemAutoStart"
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:layout_marginTop="8dp"
+                android:backgroundTint="#1E293B"
+                android:text="Fix Background Kill (Auto-Start Settings)"
+                android:textAllCaps="false"
+                android:textColor="#FBBF24"
+                android:textSize="12sp" />
 
             <!-- Auto-Start Row + OTA Status -->
             <LinearLayout

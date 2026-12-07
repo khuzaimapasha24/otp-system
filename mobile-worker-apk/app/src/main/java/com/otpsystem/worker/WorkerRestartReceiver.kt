@@ -14,8 +14,11 @@ class WorkerRestartReceiver : BroadcastReceiver() {
             }
             try {
                 ContextCompat.startForegroundService(context, svcIntent)
-            } catch (_: Exception) {
-                // ignore if background start temporarily blocked
+            } catch (e: Exception) {
+                try {
+                    WorkerConfig.logFile(context)
+                        .appendText("[ANDROID] Watchdog revive blocked by OS: ${e.message}\n")
+                } catch (_: Exception) {}
             }
         }
     }

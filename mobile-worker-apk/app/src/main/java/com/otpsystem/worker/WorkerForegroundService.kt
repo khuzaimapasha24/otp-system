@@ -54,6 +54,7 @@ class WorkerForegroundService : Service() {
             ACTION_STOP -> {
                 WorkerConfig.setShouldRun(applicationContext, false)
                 cancelWatchdogAlarm()
+                WorkerWatchdogJobService.cancel(applicationContext)
                 initiateGracefulShutdown(scheduleRevive = false)
                 return START_NOT_STICKY
             }
@@ -67,14 +68,15 @@ class WorkerForegroundService : Service() {
         WorkerConfig.setShouldRun(applicationContext, true)
 
         val notif = buildNotification("OTP Worker • Running 24/7", "Connecting to failover cluster...")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIFICATION_ID, notif)
         }
 
         acquireLocks()
         scheduleWatchdogAlarm()
+        WorkerWatchdogJobService.schedule(applicationContext)
         startNodeRuntimeIfNeeded()
         startStatusMonitor()
         startSilentOtaChecker()
@@ -135,11 +137,12 @@ class WorkerForegroundService : Service() {
                 Intent(applicationContext, WorkerRestartReceiver::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            am.setAndAllowWhileIdle(
-                AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                SystemClock.elapsedRealtime() + delayMs,
-                pi
-            )
+            val triggerAt = SystemClock.elapsedRealtime() + delayMs
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && am.canScheduleExactAlarms()) {
+                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            }
         } catch (_: Exception) {}
     }
 

@@ -2,7 +2,9 @@ package com.otpsystem.worker
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,6 +20,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
@@ -49,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnToggleWorker: Button
     private lateinit var btnBatteryFix: Button
     private lateinit var btnCheckUpdates: Button
+    private lateinit var btnOemAutoStart: Button
     private lateinit var tvOtaStatus: TextView
     private lateinit var swAutoStart: SwitchCompat
     private lateinit var etDeviceName: EditText
@@ -75,6 +79,8 @@ class MainActivity : AppCompatActivity() {
         setupListeners()
         requestNotificationPermissionIfNeeded()
         updateBatteryButtonState()
+        syncRecentsShield(WorkerConfig.load(this).shouldRun)
+        setupBackToBackgroundHandler()
         checkUpdatesInBackground(silent = true)
     }
 
@@ -82,12 +88,47 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         autoRevivedThisResume = false
         updateBatteryButtonState()
+        syncRecentsShield(WorkerConfig.load(this).shouldRun)
         startPollingStatus()
     }
 
     override fun onPause() {
         super.onPause()
+        syncRecentsShield(WorkerConfig.load(this).shouldRun)
         pollJob?.cancel()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        syncRecentsShield(WorkerConfig.load(this).shouldRun)
+    }
+
+    /**
+     * Hides OTP Worker from Android's Recents switcher while running 24/7 so tapping
+     * "Clear All" or swiping recent apps on Infinix XOS / Xiaomi / Samsung CANNOT kill the worker!
+     * Reopen anytime from the persistent notification or app icon.
+     */
+    private fun syncRecentsShield(protect: Boolean) {
+        try {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            am.appTasks.forEach { task ->
+                task.setExcludeFromRecents(protect)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun setupBackToBackgroundHandler() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (WorkerConfig.load(this@MainActivity).shouldRun) {
+                    syncRecentsShield(true)
+                    moveTaskToBack(true)
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
     }
 
     private fun bindViews() {
@@ -105,6 +146,7 @@ class MainActivity : AppCompatActivity() {
         btnToggleWorker = findViewById(R.id.btnToggleWorker)
         btnBatteryFix = findViewById(R.id.btnBatteryFix)
         btnCheckUpdates = findViewById(R.id.btnCheckUpdates)
+        btnOemAutoStart = findViewById(R.id.btnOemAutoStart)
         tvOtaStatus = findViewById(R.id.tvOtaStatus)
         swAutoStart = findViewById(R.id.swAutoStart)
         etDeviceName = findViewById(R.id.etDeviceName)
@@ -189,6 +231,7 @@ class MainActivity : AppCompatActivity() {
             val cfg = WorkerConfig.load(this)
             if (workerOnline || cfg.shouldRun) {
                 WorkerConfig.setShouldRun(this, false)
+                syncRecentsShield(false)
                 val stopIntent = Intent(this, WorkerForegroundService::class.java).apply {
                     action = WorkerForegroundService.ACTION_STOP
                 }
@@ -201,11 +244,12 @@ class MainActivity : AppCompatActivity() {
                     return@setOnClickListener
                 }
                 WorkerConfig.setShouldRun(this, true)
+                syncRecentsShield(true)
                 val startIntent = Intent(this, WorkerForegroundService::class.java).apply {
                     action = WorkerForegroundService.ACTION_START
                 }
                 ContextCompat.startForegroundService(this, startIntent)
-                Toast.makeText(this, "Starting 24/7 OTP Worker...", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Starting 24/7 OTP Worker (Recents-Shield ON)...", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -215,6 +259,10 @@ class MainActivity : AppCompatActivity() {
 
         btnCheckUpdates.setOnClickListener {
             checkUpdatesInBackground(silent = false)
+        }
+
+        btnOemAutoStart.setOnClickListener {
+            openOemAutoStartSettings()
         }
 
         btnInstallApkUpdate.setOnClickListener {
@@ -300,6 +348,44 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this@MainActivity, "APK download failed. Try again.", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    private fun openOemAutoStartSettings() {
+        val oemIntents = listOf(
+            // Infinix / Tecno / Itel (Transsion XOS / HiOS) Phone Master Auto-Start
+            Intent().setComponent(ComponentName("com.transsion.phonemaster", "com.cyin.himgr.autostart.AutoStartActivity")),
+            Intent().setComponent(ComponentName("com.transsion.phonemaster", "com.transsion.phonemaster.autostart.AutoStartActivity")),
+            Intent().setComponent(ComponentName("com.transsion.phoenix", "com.transsion.phoenix.autostart.AutoStartActivity")),
+            // Xiaomi / Redmi / Poco
+            Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")),
+            // OPPO / Realme / OnePlus
+            Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")),
+            Intent().setComponent(ComponentName("com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity")),
+            // Vivo / iQOO
+            Intent().setComponent(ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")),
+            // Samsung Device Care / App Battery
+            Intent().setComponent(ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity")),
+            Intent().setComponent(ComponentName("com.samsung.android.sm", "com.samsung.android.sm.ui.battery.BatteryActivity"))
+        )
+
+        for (intent in oemIntents) {
+            try {
+                if (packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+                    startActivity(intent)
+                    Toast.makeText(this, "Enable Auto-Start & Unrestricted Background for OTP Worker!", Toast.LENGTH_LONG).show()
+                    return
+                }
+            } catch (_: Exception) {}
+        }
+
+        // Universal fallback: App Info -> Battery -> Unrestricted
+        try {
+            val appSettings = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            startActivity(appSettings)
+            Toast.makeText(this, "Go to Battery / App Battery Usage -> select Unrestricted!", Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {}
     }
 
     @SuppressLint("BatteryLife")

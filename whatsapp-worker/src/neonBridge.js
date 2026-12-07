@@ -219,7 +219,7 @@ export async function startNeonBridge() {
 
   heartbeatTimer = setInterval(() => {
     pushAllStates(pool);
-  }, 15000);
+  }, 10000);
 
   cleanupTimer = setInterval(() => {
     pool

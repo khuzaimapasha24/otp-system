@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { getDbPool } from './db';
 
-const WORKER_HEARTBEAT_TTL_SECONDS = 45;
+const WORKER_HEARTBEAT_TTL_SECONDS = 75;
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -294,7 +294,7 @@ export async function callWorker<T = Record<string, unknown>>(
       ok: false,
       status: 503,
       data: {
-        error: 'WhatsApp worker bridge is offline. Ensure the worker is running with ENABLE_NEON_BRIDGE=true.',
+        error: 'WhatsApp worker is offline. Ensure OTP Worker is running on your phone.',
       } as T & { error?: string },
     };
   }
