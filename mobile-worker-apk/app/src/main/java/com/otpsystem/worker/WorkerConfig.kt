@@ -37,14 +37,28 @@ object WorkerConfig {
         return "android-$clean-$suffix"
     }
 
+    private fun loadBundledDefaults(context: Context): Pair<String, String> {
+        return try {
+            val raw = context.assets.open("default_config.json").bufferedReader().use { it.readText() }
+            val json = JSONObject(raw)
+            Pair(
+                json.optString("databaseUrl", "").trim(),
+                json.optString("workerSecret", "").trim()
+            )
+        } catch (_: Exception) {
+            Pair("", "")
+        }
+    }
+
     fun load(context: Context): WorkerConfigData {
         val file = File(context.filesDir, CONFIG_FILE)
+        val (defDbUrl, defSecret) = loadBundledDefaults(context)
         if (!file.exists()) {
             val fresh = WorkerConfigData(
                 nodeId = generateNodeId(),
                 deviceName = defaultDeviceName(),
-                databaseUrl = "",
-                workerSecret = "",
+                databaseUrl = defDbUrl,
+                workerSecret = defSecret,
                 autoStart = true
             )
             save(context, fresh)
@@ -55,16 +69,16 @@ object WorkerConfig {
             WorkerConfigData(
                 nodeId = json.optString("nodeId").ifBlank { generateNodeId() },
                 deviceName = json.optString("deviceName").ifBlank { defaultDeviceName() },
-                databaseUrl = json.optString("databaseUrl").trim(),
-                workerSecret = json.optString("workerSecret").trim(),
+                databaseUrl = json.optString("databaseUrl").trim().ifBlank { defDbUrl },
+                workerSecret = json.optString("workerSecret").trim().ifBlank { defSecret },
                 autoStart = json.optBoolean("autoStart", true)
             )
         } catch (_: Exception) {
             WorkerConfigData(
                 nodeId = generateNodeId(),
                 deviceName = defaultDeviceName(),
-                databaseUrl = "",
-                workerSecret = "",
+                databaseUrl = defDbUrl,
+                workerSecret = defSecret,
                 autoStart = true
             )
         }
