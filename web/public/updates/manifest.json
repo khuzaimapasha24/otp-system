@@ -2,9 +2,9 @@
   "workerVersion": "1.0.0-533f4b10",
   "workerSha256": "533f4b10f708b5e196d0eec3441cb13df81da048b76f7d550f18b77a0b1cf279",
   "workerPath": "/updates/worker.cjs",
-  "apkVersionCode": 10,
-  "apkVersionName": "2.0.1",
-  "apkUrl": "/updates/otp-worker-v2.0.1.apk",
-  "releaseNotes": "Permanent Manifest Clear-All Shield (Infinix XOS / MIUI / Samsung can no longer force-stop on Recents clear) + dedicated 24/7 Background Server switch in Settings.",
+  "apkVersionCode": 11,
+  "apkVersionName": "2.0.2",
+  "apkUrl": "/updates/otp-worker-v2.0.2.apk",
+  "releaseNotes": "Sign in with Email OR Phone Number on both Web & App + Show/Hide Password toggle on Mobile Login screen.",
   "updatedAt": "2026-12-07T13:00:01.670Z"
 }

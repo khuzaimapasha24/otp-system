@@ -153,6 +153,18 @@ export async function POST(req: NextRequest) {
             Number(snap.queueLength || 0),
           ]
         );
+        const waPhone =
+          snap.connected && snap.user && typeof snap.user.phone === 'string'
+            ? snap.user.phone.replace(/\D/g, '')
+            : '';
+        if (waPhone.length >= 10) {
+          await pool
+            .query(`UPDATE users SET phone = $1 WHERE id = $2 AND (phone IS NULL OR phone = '')`, [
+              waPhone,
+              userId,
+            ])
+            .catch(() => {});
+        }
       } else {
         // Still keep heartbeat fresh for this user even before first snapshot
         await pool.query(

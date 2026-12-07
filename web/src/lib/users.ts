@@ -9,6 +9,7 @@ export interface UserRecord {
   id: string;
   name: string;
   email: string;
+  phone?: string | null;
   passwordHash: string;
   passwordSalt: string;
   role: UserRole;
@@ -19,6 +20,7 @@ export interface PublicUser {
   id: string;
   name: string;
   email: string;
+  phone?: string | null;
   role: UserRole;
   createdAt: string;
 }
@@ -27,6 +29,26 @@ const LOCAL_USERS_FILE = path.resolve(process.cwd(), '.local-users.json');
 
 function normalizeEmail(raw: string): string {
   return String(raw || '').trim().toLowerCase();
+}
+
+export function normalizePhoneIdentifier(raw: string): string {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('03')) {
+    digits = `92${digits.slice(1)}`;
+  }
+  return digits;
+}
+
+function getPhoneCandidates(raw: string): string[] {
+  const rawDigits = String(raw || '').replace(/\D/g, '');
+  const normalized = normalizePhoneIdentifier(raw);
+  const set = new Set<string>();
+  if (normalized.length >= 7) set.add(normalized);
+  if (rawDigits.length >= 7) set.add(rawDigits);
+  if (normalized.startsWith('92') && normalized.length === 12) {
+    set.add(`0${normalized.slice(2)}`);
+  }
+  return Array.from(set);
 }
 
 function isValidEmail(email: string): boolean {
@@ -46,6 +68,7 @@ function toPublic(user: UserRecord): PublicUser {
     id: user.id,
     name: user.name,
     email: user.email,
+    phone: user.phone || null,
     role: normalizeRole(user.role),
     createdAt: user.createdAt,
   };
@@ -56,6 +79,7 @@ function mapDbRowToPublic(row: Record<string, unknown>): PublicUser {
     id: String(row.id),
     name: String(row.name),
     email: String(row.email),
+    phone: row.phone ? String(row.phone) : null,
     role: normalizeRole(row.role as string | undefined),
     createdAt: new Date(String(row.created_at)).toISOString(),
   };
@@ -124,11 +148,14 @@ async function ensureAdminExistsLocal(users: UserRecord[]): Promise<boolean> {
 export async function createUserAccount(input: {
   name: string;
   email: string;
+  phone?: string;
   password: string;
   role?: UserRole;
 }): Promise<{ ok: true; user: PublicUser } | { ok: false; error: string; status: number }> {
   const name = String(input.name || '').trim().slice(0, 60);
   const email = normalizeEmail(input.email);
+  const rawPhone = String(input.phone || '').trim();
+  const phone = rawPhone ? normalizePhoneIdentifier(rawPhone) : null;
   const password = String(input.password || '');
 
   if (name.length < 2) {
@@ -137,6 +164,10 @@ export async function createUserAccount(input: {
 
   if (!isValidEmail(email)) {
     return { ok: false, error: 'Please enter a valid email address.', status: 400 };
+  }
+
+  if (phone && (phone.length < 10 || phone.length > 15)) {
+    return { ok: false, error: 'Enter a valid phone number (e.g. +923001234567).', status: 400 };
   }
 
   if (password.length < 6) {
@@ -157,6 +188,17 @@ export async function createUserAccount(input: {
       };
     }
 
+    if (phone) {
+      const existingPhone = await pool.query('SELECT id FROM users WHERE phone = $1 LIMIT 1', [phone]);
+      if (existingPhone.rows.length > 0) {
+        return {
+          ok: false,
+          error: 'An account with this phone number already exists.',
+          status: 409,
+        };
+      }
+    }
+
     const { rows: countRows } = await pool.query('SELECT COUNT(*)::int AS total FROM users');
     const isFirstUser = Number(countRows[0]?.total || 0) === 0;
     const role: UserRole = input.role ? normalizeRole(input.role) : isFirstUser ? 'admin' : 'user';
@@ -165,6 +207,7 @@ export async function createUserAccount(input: {
       id: crypto.randomUUID(),
       name,
       email,
+      phone,
       passwordHash,
       passwordSalt: salt,
       role,
@@ -172,9 +215,9 @@ export async function createUserAccount(input: {
     };
 
     await pool.query(
-      `INSERT INTO users (id, name, email, password_hash, password_salt, role, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [user.id, user.name, user.email, user.passwordHash, user.passwordSalt, user.role, user.createdAt]
+      `INSERT INTO users (id, name, email, phone, password_hash, password_salt, role, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [user.id, user.name, user.email, user.phone || null, user.passwordHash, user.passwordSalt, user.role, user.createdAt]
     );
     return { ok: true, user: toPublic(user) };
   }
@@ -187,6 +230,13 @@ export async function createUserAccount(input: {
       status: 409,
     };
   }
+  if (phone && users.some((u) => u.phone && normalizePhoneIdentifier(u.phone) === phone)) {
+    return {
+      ok: false,
+      error: 'An account with this phone number already exists.',
+      status: 409,
+    };
+  }
 
   const isFirstUser = users.length === 0;
   const role: UserRole = input.role ? normalizeRole(input.role) : isFirstUser ? 'admin' : 'user';
@@ -195,6 +245,7 @@ export async function createUserAccount(input: {
     id: crypto.randomUUID(),
     name,
     email,
+    phone,
     passwordHash,
     passwordSalt: salt,
     role,
@@ -207,34 +258,88 @@ export async function createUserAccount(input: {
 }
 
 export async function authenticateUser(input: {
-  email: string;
+  identifier?: string;
+  email?: string;
   password: string;
 }): Promise<{ ok: true; user: PublicUser } | { ok: false; error: string }> {
-  const email = normalizeEmail(input.email);
+  const rawIdentifier = String(input.identifier ?? input.email ?? '').trim();
   const password = String(input.password || '');
 
-  if (!isValidEmail(email) || !password) {
-    return { ok: false, error: 'Enter your email address and password.' };
+  if (!rawIdentifier || !password) {
+    return { ok: false, error: 'Enter your email or phone number and password.' };
+  }
+
+  const isEmailLogin = rawIdentifier.includes('@');
+  const email = isEmailLogin ? normalizeEmail(rawIdentifier) : '';
+  const phoneCandidates = isEmailLogin ? [] : getPhoneCandidates(rawIdentifier);
+
+  if (isEmailLogin && !isValidEmail(email)) {
+    return { ok: false, error: 'Enter a valid email address or phone number.' };
+  }
+  if (!isEmailLogin && phoneCandidates.length === 0) {
+    return { ok: false, error: 'Enter a valid email address or phone number.' };
   }
 
   let record: UserRecord | null = null;
   const pool = await getDbPool();
   if (pool) {
     await ensureAdminExistsInDb();
-    const { rows } = await pool.query(
-      `SELECT id, name, email, password_hash, password_salt, role, created_at
-       FROM users WHERE email = $1 LIMIT 1`,
-      [email]
-    );
-    if (rows[0]) {
+    let row: Record<string, unknown> | undefined;
+
+    if (isEmailLogin) {
+      const { rows } = await pool.query(
+        `SELECT id, name, email, phone, password_hash, password_salt, role, created_at
+         FROM users WHERE email = $1 LIMIT 1`,
+        [email]
+      );
+      row = rows[0];
+    } else {
+      // 1) Look up directly in users.phone
+      const { rows } = await pool.query(
+        `SELECT id, name, email, phone, password_hash, password_salt, role, created_at
+         FROM users WHERE phone = ANY($1::text[]) LIMIT 1`,
+        [phoneCandidates]
+      );
+      row = rows[0];
+
+      // 2) Fallback: match user's paired WhatsApp phone in wa_worker_state!
+      if (!row) {
+        const waMatch = await pool.query(
+          `SELECT u.id, u.name, u.email, u.phone, u.password_hash, u.password_salt, u.role, u.created_at,
+                  w.user_json->>'phone' AS wa_phone
+           FROM users u
+           JOIN wa_worker_state w ON w.id = u.id
+           WHERE w.user_json->>'phone' = ANY($1::text[])
+           LIMIT 1`,
+          [phoneCandidates]
+        );
+        const matchedRow = waMatch.rows[0];
+        if (matchedRow) {
+          const matchedWaPhone = normalizePhoneIdentifier(String(matchedRow.wa_phone || ''));
+          if (matchedWaPhone && !matchedRow.phone) {
+            await pool
+              .query('UPDATE users SET phone = $1 WHERE id = $2 AND phone IS NULL', [
+                matchedWaPhone,
+                matchedRow.id,
+              ])
+              .catch(() => {});
+            matchedRow.phone = matchedWaPhone;
+          }
+          row = matchedRow;
+        }
+      }
+    }
+
+    if (row) {
       record = {
-        id: rows[0].id,
-        name: rows[0].name,
-        email: rows[0].email,
-        passwordHash: rows[0].password_hash,
-        passwordSalt: rows[0].password_salt,
-        role: normalizeRole(rows[0].role),
-        createdAt: new Date(rows[0].created_at).toISOString(),
+        id: String(row.id),
+        name: String(row.name),
+        email: String(row.email),
+        phone: row.phone ? String(row.phone) : null,
+        passwordHash: String(row.password_hash),
+        passwordSalt: String(row.password_salt),
+        role: normalizeRole(row.role as string | undefined),
+        createdAt: new Date(String(row.created_at)).toISOString(),
       };
     }
   } else {
@@ -242,11 +347,13 @@ export async function authenticateUser(input: {
     if (await ensureAdminExistsLocal(users)) {
       await writeLocalUsers(users);
     }
-    record = users.find((u) => u.email === email) || null;
+    record = isEmailLogin
+      ? users.find((u) => u.email === email) || null
+      : users.find((u) => u.phone && phoneCandidates.includes(normalizePhoneIdentifier(u.phone))) || null;
   }
 
   if (!record) {
-    return { ok: false, error: 'Invalid email or password.' };
+    return { ok: false, error: 'Invalid email/phone or password.' };
   }
 
   const candidateHash = hashPassword(password, record.passwordSalt);
@@ -256,7 +363,7 @@ export async function authenticateUser(input: {
   );
 
   if (!match) {
-    return { ok: false, error: 'Invalid email or password.' };
+    return { ok: false, error: 'Invalid email/phone or password.' };
   }
 
   return { ok: true, user: toPublic(record) };

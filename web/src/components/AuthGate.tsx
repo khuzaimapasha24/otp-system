@@ -11,6 +11,7 @@ export function AuthGate() {
   const [authMode, setAuthMode] = useState<AuthMode>('signin');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -24,8 +25,8 @@ export function AuthGate() {
       const endpoint = authMode === 'signup' ? '/api/auth/signup' : '/api/auth/login';
       const payload =
         authMode === 'signup'
-          ? { name: fullName, email, password }
-          : { email, password };
+          ? { name: fullName, email, phone, password }
+          : { identifier: email, email, password };
 
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -38,6 +39,7 @@ export function AuthGate() {
       } else {
         setFullName('');
         setEmail('');
+        setPhone('');
         setPassword('');
         await loadSession();
       }
@@ -137,18 +139,37 @@ export function AuthGate() {
 
           <div>
             <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Email Address
+              {authMode === 'signin' ? 'Email or Phone Number' : 'Email Address'}
             </label>
             <input
-              type="email"
+              type={authMode === 'signin' ? 'text' : 'email'}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
+              placeholder={
+                authMode === 'signin'
+                  ? 'you@example.com or 03001234567'
+                  : 'you@example.com'
+              }
               required
               autoFocus={authMode === 'signin'}
               className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500"
             />
           </div>
+
+          {authMode === 'signup' && (
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Phone Number <span className="font-normal text-slate-400">(Optional)</span>
+              </label>
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+923001234567 or 03001234567"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500"
+              />
+            </div>
+          )}
 
           <div>
             <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">

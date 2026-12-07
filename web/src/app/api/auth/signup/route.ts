@@ -12,6 +12,7 @@ export async function POST(req: NextRequest) {
     const result = await createUserAccount({
       name,
       email,
+      phone: String(body?.phone || '').trim(),
       password: String(body?.password || ''),
     });
 
@@ -33,6 +34,7 @@ export async function POST(req: NextRequest) {
     }
 
     await addActivityLog({
+      ownerId: result.user.id,
       category: 'AUTH',
       actor: `${result.user.name} (${result.user.email})`,
       target: 'Account Registration',

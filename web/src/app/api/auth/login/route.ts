@@ -6,16 +6,16 @@ import { authenticateUser } from '@/lib/users';
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const email = String(body?.email || '').trim().toLowerCase();
+    const identifier = String(body?.identifier ?? body?.email ?? body?.phone ?? '').trim();
     const result = await authenticateUser({
-      email,
+      identifier,
       password: String(body?.password || ''),
     });
 
     if (!result.ok) {
       await addActivityLog({
         category: 'AUTH',
-        actor: email || 'Unknown',
+        actor: identifier || 'Unknown',
         target: 'Dashboard',
         action: 'SIGN_IN',
         status: 'FAILED',

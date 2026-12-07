@@ -22,6 +22,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
 import android.util.Base64
 import android.view.LayoutInflater
@@ -65,8 +66,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvLoginError: TextView
     private lateinit var etLoginEmail: EditText
     private lateinit var etLoginPassword: EditText
+    private lateinit var tvToggleLoginPassword: TextView
     private lateinit var btnLoginSubmit: Button
     private lateinit var btnOpenPortalSignup: Button
+    private var loginPasswordVisible = false
 
     // Header
     private lateinit var tvVersionSubtitle: TextView
@@ -264,6 +267,7 @@ class MainActivity : AppCompatActivity() {
         tvLoginError = findViewById(R.id.tvLoginError)
         etLoginEmail = findViewById(R.id.etLoginEmail)
         etLoginPassword = findViewById(R.id.etLoginPassword)
+        tvToggleLoginPassword = findViewById(R.id.tvToggleLoginPassword)
         btnLoginSubmit = findViewById(R.id.btnLoginSubmit)
         btnOpenPortalSignup = findViewById(R.id.btnOpenPortalSignup)
 
@@ -366,10 +370,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun performPortalLogin() {
-        val email = etLoginEmail.text.toString().trim().lowercase(Locale.ROOT)
+        val identifier = etLoginEmail.text.toString().trim()
         val password = etLoginPassword.text.toString()
-        if (email.isBlank() || password.isBlank()) {
-            tvLoginError.text = "Please enter both your Portal email and password."
+        if (identifier.isBlank() || password.isBlank()) {
+            tvLoginError.text = "Please enter your email or phone number and password."
             tvLoginError.visibility = View.VISIBLE
             return
         }
@@ -380,7 +384,7 @@ class MainActivity : AppCompatActivity() {
 
         uiScope.launch {
             val result = withContext(Dispatchers.IO) {
-                callPortalLoginApi(email, password)
+                callPortalLoginApi(identifier, password)
             }
             btnLoginSubmit.isEnabled = true
             btnLoginSubmit.text = "Sign In"
@@ -394,7 +398,7 @@ class MainActivity : AppCompatActivity() {
                     token = token,
                     userId = userObj.optString("id", ""),
                     userName = userObj.optString("name", ""),
-                    userEmail = userObj.optString("email", email),
+                    userEmail = userObj.optString("email", identifier),
                     userRole = userObj.optString("role", "user")
                 )
                 etLoginPassword.setText("")
@@ -402,15 +406,15 @@ class MainActivity : AppCompatActivity() {
                 syncAuthGateUi()
                 switchTab(0)
                 startPollingStatus()
-                Toast.makeText(this@MainActivity, "Signed in as ${userObj.optString("name", email)}!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Signed in as ${userObj.optString("name", identifier)}!", Toast.LENGTH_SHORT).show()
             } else {
-                tvLoginError.text = result.optString("error", "Sign in failed. Check your email & password.")
+                tvLoginError.text = result.optString("error", "Sign in failed. Check your email/phone & password.")
                 tvLoginError.visibility = View.VISIBLE
             }
         }
     }
 
-    private fun callPortalLoginApi(email: String, password: String): JSONObject {
+    private fun callPortalLoginApi(identifier: String, password: String): JSONObject {
         var conn: HttpURLConnection? = null
         return try {
             val cfg = WorkerConfig.load(applicationContext)
@@ -423,7 +427,8 @@ class MainActivity : AppCompatActivity() {
                 setRequestProperty("Content-Type", "application/json")
             }
             val payload = JSONObject().apply {
-                put("email", email)
+                put("identifier", identifier)
+                put("email", identifier)
                 put("password", password)
                 put("deviceName", cfg.deviceName)
             }
@@ -638,6 +643,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupListeners() {
         btnLoginSubmit.setOnClickListener { performPortalLogin() }
+        tvToggleLoginPassword.setOnClickListener {
+            loginPasswordVisible = !loginPasswordVisible
+            val sel = etLoginPassword.selectionEnd.coerceAtLeast(0)
+            etLoginPassword.inputType = if (loginPasswordVisible) {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            } else {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            etLoginPassword.setSelection(sel.coerceAtMost(etLoginPassword.text?.length ?: 0))
+            tvToggleLoginPassword.text = if (loginPasswordVisible) "Hide" else "Show"
+        }
         val openPortal = {
             try {
                 val url = WorkerConfig.load(this).updateServerUrl.ifBlank { WorkerConfig.DEFAULT_CLOUD_URL }

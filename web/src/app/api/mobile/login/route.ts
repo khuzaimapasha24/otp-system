@@ -8,15 +8,15 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const email = String(body?.email || '').trim().toLowerCase();
+    const identifier = String(body?.identifier ?? body?.email ?? body?.phone ?? '').trim();
     const password = String(body?.password || '');
     const deviceName = String(body?.deviceName || 'Android Phone').trim().slice(0, 64);
 
-    const result = await authenticateUser({ email, password });
+    const result = await authenticateUser({ identifier, password });
     if (!result.ok) {
       await addActivityLog({
         category: 'AUTH',
-        actor: email || 'Unknown',
+        actor: identifier || 'Unknown',
         target: `Mobile App (${deviceName})`,
         action: 'MOBILE_SIGN_IN',
         status: 'FAILED',

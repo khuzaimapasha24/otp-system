@@ -54,7 +54,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:lineSpacingExtra="2dp"
-                    android:text="Use your exact Web Portal email &amp; password. Your WhatsApp session and OTP logs stay 100% private to your account."
+                    android:text="Sign in using your Portal Email or Phone Number &amp; password. Your WhatsApp session and OTP logs stay 100% private."
                     android:textColor="#94A3B8"
                     android:textSize="12sp" />
 
@@ -74,7 +74,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
-                    android:text="Portal Email"
+                    android:text="Email or Phone Number"
                     android:textColor="#CBD5E1"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -85,8 +85,8 @@
                     android:layout_height="46dp"
                     android:layout_marginTop="6dp"
                     android:background="@drawable/bg_input"
-                    android:hint="you@example.com"
-                    android:inputType="textEmailAddress"
+                    android:hint="you@example.com or 03001234567"
+                    android:inputType="textNoSuggestions"
                     android:paddingHorizontal="14dp"
                     android:textColor="#F8FAFC"
                     android:textColorHint="#64748B"
@@ -96,23 +96,45 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
-                    android:text="Portal Password"
+                    android:text="Password"
                     android:textColor="#CBD5E1"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
-                <EditText
-                    android:id="@+id/etLoginPassword"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="46dp"
                     android:layout_marginTop="6dp"
                     android:background="@drawable/bg_input"
-                    android:hint="Enter your password"
-                    android:inputType="textPassword"
-                    android:paddingHorizontal="14dp"
-                    android:textColor="#F8FAFC"
-                    android:textColorHint="#64748B"
-                    android:textSize="14sp" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="8dp">
+
+                    <EditText
+                        android:id="@+id/etLoginPassword"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@android:color/transparent"
+                        android:hint="Enter your password"
+                        android:inputType="textPassword"
+                        android:maxLines="1"
+                        android:textColor="#F8FAFC"
+                        android:textColorHint="#64748B"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/tvToggleLoginPassword"
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:paddingHorizontal="10dp"
+                        android:text="Show"
+                        android:textColor="#34D399"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
                 <Button
                     android:id="@+id/btnLoginSubmit"
@@ -190,7 +212,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="v2.0.1 • Unkillable 24/7 Server"
+                android:text="v2.0.2 • Private Cloud Server"
                 android:textColor="#94A3B8"
                 android:textSize="11sp" />
         </LinearLayout>
