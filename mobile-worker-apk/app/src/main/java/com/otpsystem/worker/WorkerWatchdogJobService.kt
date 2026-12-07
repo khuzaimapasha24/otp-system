@@ -45,7 +45,7 @@ class WorkerWatchdogJobService : JobService() {
         Thread {
             try {
                 val cfg = WorkerConfig.load(applicationContext)
-                if (cfg.shouldRun && cfg.databaseUrl.isNotBlank() && !isLocalWorkerAlive()) {
+                if (cfg.shouldRun && cfg.isLoggedIn() && !isLocalWorkerAlive()) {
                     val intent = Intent(applicationContext, WorkerForegroundService::class.java).apply {
                         action = WorkerForegroundService.ACTION_START
                     }

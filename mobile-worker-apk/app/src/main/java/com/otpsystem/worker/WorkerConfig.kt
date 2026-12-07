@@ -10,15 +10,18 @@ import java.util.UUID
 data class WorkerConfigData(
     val nodeId: String,
     val deviceName: String,
-    val databaseUrl: String,
-    val workerSecret: String,
-    val autoStart: Boolean,
-    val shouldRun: Boolean,
-    val updateServerUrl: String,
-    val workerVersion: String,
-    val lastPhone: String,
-    val lastOtpCount: Int,
-    val lastOnlineNodes: Int,
+    val mobileToken: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val userEmail: String = "",
+    val userRole: String = "user",
+    val autoStart: Boolean = true,
+    val shouldRun: Boolean = false,
+    val updateServerUrl: String = "https://whatsapp-otp-system.vercel.app",
+    val workerVersion: String = "bundled",
+    val lastPhone: String = "",
+    val lastOtpCount: Int = 0,
+    val lastOnlineNodes: Int = 0,
     val notifyActivityLogs: Boolean = true,
     val notifyAppUpdates: Boolean = true,
     val notifyFailedOnly: Boolean = false,
@@ -28,14 +31,16 @@ data class WorkerConfigData(
     val serverStartedAt: Long = 0L,
     val revivalCount: Int = 0,
     val lastRevivedReason: String = ""
-)
+) {
+    fun isLoggedIn(): Boolean = mobileToken.isNotBlank() && userId.isNotBlank()
+}
 
 object WorkerConfig {
     private const val CONFIG_FILE = "worker_config.json"
     private const val ENV_FILE = "worker.env"
     private const val LOG_FILE = "worker.log"
     private const val SCRIPT_FILE = "worker.cjs"
-    private const val DEFAULT_UPDATE_URL = "https://whatsapp-otp-system.vercel.app"
+    const val DEFAULT_CLOUD_URL = "https://whatsapp-otp-system.vercel.app"
 
     fun envFile(context: Context): File = File(context.filesDir, ENV_FILE)
     fun logFile(context: Context): File = File(context.filesDir, LOG_FILE)
@@ -55,36 +60,15 @@ object WorkerConfig {
         return "android-$clean-$suffix"
     }
 
-    private fun loadBundledDefaults(context: Context): Pair<String, String> {
-        return try {
-            val raw = context.assets.open("default_config.json").bufferedReader().use { it.readText() }
-            val json = JSONObject(raw)
-            Pair(
-                json.optString("databaseUrl", "").trim(),
-                json.optString("workerSecret", "").trim()
-            )
-        } catch (_: Exception) {
-            Pair("", "")
-        }
-    }
-
     @Synchronized
     fun load(context: Context): WorkerConfigData {
         val file = File(context.filesDir, CONFIG_FILE)
-        val (defDbUrl, defSecret) = loadBundledDefaults(context)
         if (!file.exists()) {
             val fresh = WorkerConfigData(
                 nodeId = generateNodeId(),
                 deviceName = defaultDeviceName(),
-                databaseUrl = defDbUrl,
-                workerSecret = defSecret,
-                autoStart = true,
-                shouldRun = false,
-                updateServerUrl = DEFAULT_UPDATE_URL,
-                workerVersion = "bundled-${BuildConfig.VERSION_NAME}",
-                lastPhone = "",
-                lastOtpCount = 0,
-                lastOnlineNodes = 0
+                updateServerUrl = DEFAULT_CLOUD_URL,
+                workerVersion = "bundled-${BuildConfig.VERSION_NAME}"
             )
             save(context, fresh)
             return fresh
@@ -94,11 +78,14 @@ object WorkerConfig {
             WorkerConfigData(
                 nodeId = json.optString("nodeId").ifBlank { generateNodeId() },
                 deviceName = json.optString("deviceName").ifBlank { defaultDeviceName() },
-                databaseUrl = json.optString("databaseUrl").trim().ifBlank { defDbUrl },
-                workerSecret = json.optString("workerSecret").trim().ifBlank { defSecret },
+                mobileToken = json.optString("mobileToken", "").trim(),
+                userId = json.optString("userId", "").trim(),
+                userName = json.optString("userName", "").trim(),
+                userEmail = json.optString("userEmail", "").trim(),
+                userRole = json.optString("userRole", "user").ifBlank { "user" },
                 autoStart = json.optBoolean("autoStart", true),
                 shouldRun = json.optBoolean("shouldRun", false),
-                updateServerUrl = json.optString("updateServerUrl").trim().ifBlank { DEFAULT_UPDATE_URL },
+                updateServerUrl = json.optString("updateServerUrl").trim().ifBlank { DEFAULT_CLOUD_URL },
                 workerVersion = json.optString("workerVersion").ifBlank { "bundled-${BuildConfig.VERSION_NAME}" },
                 lastPhone = json.optString("lastPhone", ""),
                 lastOtpCount = json.optInt("lastOtpCount", 0),
@@ -117,15 +104,8 @@ object WorkerConfig {
             WorkerConfigData(
                 nodeId = generateNodeId(),
                 deviceName = defaultDeviceName(),
-                databaseUrl = defDbUrl,
-                workerSecret = defSecret,
-                autoStart = true,
-                shouldRun = false,
-                updateServerUrl = DEFAULT_UPDATE_URL,
-                workerVersion = "bundled-${BuildConfig.VERSION_NAME}",
-                lastPhone = "",
-                lastOtpCount = 0,
-                lastOnlineNodes = 0
+                updateServerUrl = DEFAULT_CLOUD_URL,
+                workerVersion = "bundled-${BuildConfig.VERSION_NAME}"
             )
         }
     }
@@ -135,8 +115,11 @@ object WorkerConfig {
         val json = JSONObject().apply {
             put("nodeId", data.nodeId)
             put("deviceName", data.deviceName)
-            put("databaseUrl", data.databaseUrl)
-            put("workerSecret", data.workerSecret)
+            put("mobileToken", data.mobileToken)
+            put("userId", data.userId)
+            put("userName", data.userName)
+            put("userEmail", data.userEmail)
+            put("userRole", data.userRole)
             put("autoStart", data.autoStart)
             put("shouldRun", data.shouldRun)
             put("updateServerUrl", data.updateServerUrl)
@@ -159,19 +142,67 @@ object WorkerConfig {
         tmp.writeText(json.toString(2))
         tmp.renameTo(dst)
 
+        // Zero-secret Cloud SaaS worker environment (NEVER stores DATABASE_URL or WORKER_SECRET!)
         val envText = buildString {
             appendLine("PORT=4000")
             appendLine("NODE_ENV=production")
-            appendLine("ALLOWED_ORIGIN=*")
-            appendLine("ENABLE_NEON_BRIDGE=true")
-            appendLine("ENABLE_LEADER_ELECTION=true")
+            appendLine("CLOUD_API_URL=${data.updateServerUrl.trimEnd('/')}")
+            appendLine("MOBILE_TOKEN=${data.mobileToken}")
+            appendLine("MOBILE_USER_ID=${data.userId}")
             appendLine("WORKER_NODE_ID=${data.nodeId}")
             appendLine("WORKER_NODE_NAME=${data.deviceName}")
             appendLine("WORKER_PLATFORM=android/${Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64"} (API ${Build.VERSION.SDK_INT})")
-            appendLine("WORKER_SECRET=${data.workerSecret}")
-            appendLine("DATABASE_URL=${data.databaseUrl}")
         }
         envFile(context).writeText(envText)
+    }
+
+    @Synchronized
+    fun saveLoginSession(
+        context: Context,
+        token: String,
+        userId: String,
+        userName: String,
+        userEmail: String,
+        userRole: String
+    ): WorkerConfigData {
+        val cur = load(context)
+        val sameUser = cur.userId == userId
+        val updated = cur.copy(
+            mobileToken = token,
+            userId = userId,
+            userName = userName,
+            userEmail = userEmail,
+            userRole = userRole,
+            lastPhone = if (sameUser) cur.lastPhone else "",
+            lastOtpCount = if (sameUser) cur.lastOtpCount else 0,
+            lastOnlineNodes = if (sameUser) cur.lastOnlineNodes else 0,
+            lastNotifiedLogId = if (sameUser) cur.lastNotifiedLogId else ""
+        )
+        save(context, updated)
+        return updated
+    }
+
+    @Synchronized
+    fun clearLoginSession(context: Context) {
+        val cur = load(context)
+        save(
+            context,
+            cur.copy(
+                mobileToken = "",
+                userId = "",
+                userName = "",
+                userEmail = "",
+                userRole = "user",
+                shouldRun = false,
+                serverStartedAt = 0L,
+                revivalCount = 0,
+                lastRevivedReason = "",
+                lastPhone = "",
+                lastOtpCount = 0,
+                lastOnlineNodes = 0,
+                lastNotifiedLogId = ""
+            )
+        )
     }
 
     @Synchronized
@@ -259,7 +290,6 @@ object WorkerConfig {
         val currentApkCode = BuildConfig.VERSION_CODE.toString()
         val lastExtractedCode = if (apkVersionMarker.exists()) apkVersionMarker.readText().trim() else ""
 
-        // Extract bundled asset only on first install or when a newer APK itself was installed
         if (!target.exists() || target.length() < 1000 || lastExtractedCode != currentApkCode) {
             context.assets.open(SCRIPT_FILE).use { input ->
                 target.outputStream().use { output ->

@@ -8,6 +8,7 @@ dotenv.config({ path: '.env.local' });
 import crypto from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
+import { CloudMobileBridge } from './cloudBridge.js';
 import { LeaderElection } from './leaderElection.js';
 import { forceHeartbeat, startNeonBridge, stopNeonBridge } from './neonBridge.js';
 import { closeDbConnection, getPgPool } from './postgresAuthState.js';
@@ -31,6 +32,11 @@ const ENABLE_LEADER_ELECTION = (() => {
   if (raw === 'false' || raw === '0') return false;
   return ENABLE_NEON_BRIDGE;
 })();
+
+const IS_CLOUD_MOBILE_MODE = Boolean(
+  (process.env.CLOUD_API_URL || '').trim() && (process.env.MOBILE_TOKEN || '').trim()
+);
+const cloudBridge = IS_CLOUD_MOBILE_MODE ? new CloudMobileBridge() : null;
 
 let bridgeActive = false;
 let isShuttingDown = false;
@@ -93,8 +99,8 @@ function requireWorkerSecret(req, res, next) {
 
 // Public health check for Render, cron-job.org keep-alive, Hugging Face Spaces, and uptime pings
 app.get('/health', (_req, res) => {
-  const nodeState = election.getState();
-  if (!ENABLE_LEADER_ELECTION || nodeState.isLeader) {
+  const nodeState = IS_CLOUD_MOBILE_MODE ? cloudBridge.getState() : election.getState();
+  if (IS_CLOUD_MOBILE_MODE ? nodeState.isLeader : (!ENABLE_LEADER_ELECTION || nodeState.isLeader)) {
     waPool.ensureAliveAll();
   }
   const sessions = waPool.getAllStatuses();
@@ -102,7 +108,7 @@ app.get('/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'whatsapp-otp-worker',
-    role: ENABLE_LEADER_ELECTION ? nodeState.role : 'ACTIVE',
+    role: IS_CLOUD_MOBILE_MODE ? nodeState.role : (ENABLE_LEADER_ELECTION ? nodeState.role : 'ACTIVE'),
     nodeId: nodeState.nodeId,
     nodeName: nodeState.nodeName,
     leaderName: nodeState.leaderName,
@@ -110,7 +116,7 @@ app.get('/health', (_req, res) => {
     sessionsCount: sessions.length,
     connectedCount,
     otpSentCount: waPool.totalSentCount,
-    bridgeActive,
+    bridgeActive: IS_CLOUD_MOBILE_MODE ? true : bridgeActive,
     uptimeSeconds: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
   });
@@ -144,12 +150,15 @@ app.post('/keepalive', async (req, res) => {
   if (!isLoopback) {
     return res.status(403).json({ error: 'Loopback only.' });
   }
-  const nodeState = election.getState();
-  if (!ENABLE_LEADER_ELECTION || nodeState.isLeader) {
+  const nodeState = IS_CLOUD_MOBILE_MODE ? cloudBridge.getState() : election.getState();
+  if (IS_CLOUD_MOBILE_MODE) {
+    if (nodeState.isLeader) waPool.ensureAliveAll();
+    cloudBridge.heartbeat().catch(() => {});
+  } else if (!ENABLE_LEADER_ELECTION || nodeState.isLeader) {
     waPool.ensureAliveAll();
     forceHeartbeat().catch(() => {});
   }
-  return res.json({ ok: true, role: nodeState.role, bridgeActive });
+  return res.json({ ok: true, role: nodeState.role, bridgeActive: IS_CLOUD_MOBILE_MODE ? true : bridgeActive });
 });
 
 // Local loopback Activity Logs endpoint for the Android Mobile App Activity Logs tab
@@ -164,13 +173,19 @@ app.get('/activity-logs', async (req, res) => {
 
 async function handleActivityLogs(req, res) {
   try {
+    const rawCat = String(req.query.category || 'ALL').trim().toUpperCase();
+    const limit = Math.min(100, Math.max(10, Number(req.query.limit || 50)));
+
+    if (IS_CLOUD_MOBILE_MODE) {
+      const logs = await cloudBridge.fetchActivityLogs(rawCat, limit);
+      return res.json({ ok: true, logs });
+    }
+
     const pool = await getPgPool();
     if (!pool) {
       return res.json({ ok: true, logs: [] });
     }
-    const rawCat = String(req.query.category || 'ALL').trim().toUpperCase();
     const validCategories = ['OTP', 'WHATSAPP', 'AUTH', 'API_KEY'];
-    const limit = Math.min(100, Math.max(10, Number(req.query.limit || 50)));
 
     let rows;
     if (validCategories.includes(rawCat)) {
@@ -214,7 +229,7 @@ async function handleActivityLogs(req, res) {
 }
 
 function sendNodeStatus(res) {
-  const nodeState = election.getState();
+  const nodeState = IS_CLOUD_MOBILE_MODE ? cloudBridge.getState() : election.getState();
   const sessions = waPool.getAllStatuses().map((s) => ({
     sessionId: s.sessionId,
     status: s.status,
@@ -222,12 +237,13 @@ function sendNodeStatus(res) {
     phone: s.user?.phone || null,
     name: s.user?.name || null,
     avatarDataUrl: s.user?.avatarDataUrl || null,
+    qrDataUrl: s.status === 'WAITING_QR' ? (s.qrDataUrl || null) : null,
     lastError: s.lastError || null,
   }));
   res.json({
     ok: true,
     ...nodeState,
-    bridgeActive,
+    bridgeActive: IS_CLOUD_MOBILE_MODE ? true : bridgeActive,
     otpSentCount: waPool.totalSentCount,
     uptimeSeconds: Math.floor(process.uptime()),
     sessions,
@@ -304,8 +320,13 @@ app.post('/reconnect', requireWorkerSecret, async (req, res) => {
 });
 
 const server = app.listen(PORT, '0.0.0.0', async () => {
-  console.log(`[SERVER] WhatsApp Worker listening on port ${PORT} (node=${election.nodeName})`);
-  if (ENABLE_LEADER_ELECTION) {
+  const nodeLabel = IS_CLOUD_MOBILE_MODE ? cloudBridge.nodeName : election.nodeName;
+  console.log(`[SERVER] WhatsApp Worker listening on port ${PORT} (node=${nodeLabel}, mode=${IS_CLOUD_MOBILE_MODE ? 'cloud-saas' : 'direct-pg'})`);
+  if (IS_CLOUD_MOBILE_MODE) {
+    cloudBridge.start().catch((err) => {
+      console.error('[CLOUD] Failed to start cloud mobile bridge:', err.message);
+    });
+  } else if (ENABLE_LEADER_ELECTION) {
     election.start().catch((err) => {
       console.error('[LEADER] Failed to start leader election:', err.message);
     });
@@ -332,7 +353,9 @@ async function shutdown(signal) {
   const forceExitTimer = setTimeout(() => process.exit(0), 5000);
   forceExitTimer.unref();
   try {
-    if (ENABLE_LEADER_ELECTION) {
+    if (IS_CLOUD_MOBILE_MODE) {
+      await cloudBridge.stop();
+    } else if (ENABLE_LEADER_ELECTION) {
       await election.stop();
     } else {
       stopNeonBridge();

@@ -27,7 +27,7 @@ class WorkerTileService : TileService() {
             try {
                 startService(stopIntent)
             } catch (_: Exception) {}
-        } else if (cfg.databaseUrl.isNotBlank()) {
+        } else if (cfg.isLoggedIn()) {
             WorkerConfig.recordServerStart(applicationContext)
             val startIntent = Intent(applicationContext, WorkerForegroundService::class.java).apply {
                 action = WorkerForegroundService.ACTION_START

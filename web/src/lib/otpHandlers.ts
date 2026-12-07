@@ -99,6 +99,7 @@ export async function handleSendOtp(req: NextRequest) {
   const project = caller.project;
   if (!caller.isAdmin && !isOriginAllowed(req, project.allowedOrigins)) {
     await addActivityLog({
+      ownerId: project.ownerId || caller.userId,
       category: 'OTP',
       actor: project.name,
       target: req.headers.get('origin') || 'Unknown Origin',
@@ -144,6 +145,7 @@ export async function handleSendOtp(req: NextRequest) {
 
   if (!isValidPhone(phone)) {
     await addOtpLog({
+      ownerId: project.ownerId || caller.userId,
       projectName: project.name,
       phone: body.phone || 'invalid',
       purpose,
@@ -168,6 +170,7 @@ export async function handleSendOtp(req: NextRequest) {
   const limit = await checkRateLimit(phone);
   if (!limit.allowed) {
     await addOtpLog({
+      ownerId: project.ownerId || caller.userId,
       projectName: project.name,
       phone,
       purpose,
@@ -244,6 +247,7 @@ export async function handleSendOtp(req: NextRequest) {
         : 'WORKER_ERROR';
 
     await addOtpLog({
+      ownerId: project.ownerId || caller.userId,
       projectName: project.name,
       phone,
       purpose,
@@ -265,6 +269,7 @@ export async function handleSendOtp(req: NextRequest) {
   await Promise.all([
     recordProjectUsage(project.id),
     addOtpLog({
+      ownerId: project.ownerId || caller.userId,
       projectName: project.name,
       phone,
       purpose,
@@ -322,6 +327,7 @@ export async function handleVerifyOtp(req: NextRequest) {
   const project = caller.project;
   if (!caller.isAdmin && !isOriginAllowed(req, project.allowedOrigins)) {
     await addActivityLog({
+      ownerId: project.ownerId || caller.userId,
       category: 'OTP',
       actor: project.name,
       target: req.headers.get('origin') || 'Unknown Origin',
@@ -377,6 +383,7 @@ export async function handleVerifyOtp(req: NextRequest) {
 
   if (!result.verified) {
     await addOtpLog({
+      ownerId: project.ownerId || caller.userId,
       projectName: project.name,
       phone,
       purpose,
@@ -408,6 +415,7 @@ export async function handleVerifyOtp(req: NextRequest) {
   });
 
   await addOtpLog({
+    ownerId: project.ownerId || caller.userId,
     projectName: project.name,
     phone,
     purpose,

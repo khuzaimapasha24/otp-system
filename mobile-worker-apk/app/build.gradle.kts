@@ -12,8 +12,8 @@ android {
         applicationId = "com.otpsystem.worker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.5.0"
+        versionCode = 9
+        versionName = "2.0.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -63,10 +63,9 @@ android {
         }
     }
 
-    if (project.hasProperty("publicOtaBuild")) {
-        androidResources {
-            ignoreAssetsPattern = "default_config.json"
-        }
+    // Never package any local database credentials into the universal SaaS APK
+    androidResources {
+        ignoreAssetsPattern = "default_config.json"
     }
 }
 

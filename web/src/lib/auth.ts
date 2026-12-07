@@ -112,6 +112,70 @@ export function hasValidApiKey(req: NextRequest): boolean {
   return safeCompare(provided, configuredKey);
 }
 
+export function createMobileToken(user: SessionUser): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role || 'user',
+      scope: 'mobile_worker',
+      iat: Date.now(),
+    })
+  ).toString('base64url');
+
+  const sig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(`mob:${payload}`)
+    .digest('base64url');
+
+  return `mob.${payload}.${sig}`;
+}
+
+export function verifyMobileToken(token: string | undefined): SessionUser | null {
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== 'mob') return null;
+  const [, payload, sig] = parts;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(`mob:${payload}`)
+    .digest('base64url');
+
+  if (!safeCompare(sig, expectedSig)) return null;
+
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      id?: string;
+      name?: string;
+      email?: string;
+      role?: UserRole;
+      scope?: string;
+      iat?: number;
+    };
+    if (!decoded.id || !decoded.email || !decoded.iat || decoded.scope !== 'mobile_worker') {
+      return null;
+    }
+    const maxAgeMs = 90 * 24 * 60 * 60 * 1000; // 90-day persistent mobile server token
+    if (Date.now() - decoded.iat > maxAgeMs) return null;
+
+    return {
+      id: decoded.id,
+      name: decoded.name || decoded.email.split('@')[0],
+      email: decoded.email,
+      role: decoded.role === 'admin' ? 'admin' : 'user',
+      loginAt: decoded.iat,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function extractBearerToken(req: NextRequest): string {
+  return req.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() || '';
+}
+
 export async function isAuthorizedForOtpApi(req: NextRequest): Promise<boolean> {
   if (hasValidApiKey(req)) return true;
   return isAdminAuthenticated();

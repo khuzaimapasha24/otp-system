@@ -100,6 +100,7 @@ async function writeLocalLogs(logs: ActivityLogEntry[]): Promise<void> {
 }
 
 export async function addActivityLog(input: {
+  ownerId?: string;
   category: LogCategory;
   actor: string;
   target?: string;
@@ -133,11 +134,12 @@ export async function addActivityLog(input: {
       await pool.query('DELETE FROM activity_logs WHERE expires_at < NOW()');
       await pool.query(
         `INSERT INTO activity_logs (
-          id, category, actor, target, action, status, code,
+          id, owner_id, category, actor, target, action, status, code,
           detail, ip, device, created_at, expires_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
         [
           entry.id,
+          input.ownerId || null,
           entry.category,
           entry.actor,
           entry.target,
@@ -162,6 +164,7 @@ export async function addActivityLog(input: {
 }
 
 export async function addOtpLog(input: {
+  ownerId?: string;
   projectName: string;
   phone: string;
   purpose: string;
@@ -172,6 +175,7 @@ export async function addOtpLog(input: {
   req?: NextRequest;
 }): Promise<void> {
   await addActivityLog({
+    ownerId: input.ownerId,
     category: 'OTP',
     actor: input.projectName,
     target: maskPhone(input.phone),

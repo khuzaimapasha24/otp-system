@@ -15,7 +15,7 @@ class BootReceiver : BroadcastReceiver() {
             action == "com.htc.intent.action.QUICKBOOT_POWERON"
         ) {
             val cfg = WorkerConfig.load(context)
-            if ((cfg.autoStart || cfg.shouldRun) && cfg.databaseUrl.isNotBlank()) {
+            if ((cfg.autoStart || cfg.shouldRun) && cfg.isLoggedIn()) {
                 WorkerConfig.recordServerStart(context)
                 WorkerWatchdogJobService.schedule(context)
                 WorkerWatchdogWorker.schedule(context)

@@ -68,6 +68,7 @@ async function ensureSchema(pool: Pool): Promise<void> {
 
     CREATE TABLE IF NOT EXISTS activity_logs (
       id TEXT PRIMARY KEY,
+      owner_id TEXT,
       category TEXT NOT NULL,
       actor TEXT NOT NULL,
       target TEXT NOT NULL,
@@ -80,13 +81,23 @@ async function ensureSchema(pool: Pool): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       expires_at TIMESTAMPTZ NOT NULL
     );
+    ALTER TABLE activity_logs ADD COLUMN IF NOT EXISTS owner_id TEXT;
     CREATE INDEX IF NOT EXISTS idx_logs_created_at ON activity_logs (created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_category ON activity_logs (category);
+    CREATE INDEX IF NOT EXISTS idx_logs_owner ON activity_logs (owner_id);
 
     CREATE TABLE IF NOT EXISTS system_config (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS wa_auth (
+      session_id TEXT NOT NULL DEFAULT 'default',
+      id TEXT NOT NULL,
+      data TEXT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (session_id, id)
     );
 
     CREATE TABLE IF NOT EXISTS wa_worker_state (
@@ -100,6 +111,27 @@ async function ensureSchema(pool: Pool): Promise<void> {
       queue_length INT NOT NULL DEFAULT 0,
       heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS wa_worker_lease (
+      lease_key TEXT PRIMARY KEY,
+      holder_id TEXT NOT NULL,
+      holder_name TEXT NOT NULL,
+      device_info TEXT,
+      acquired_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expires_at TIMESTAMPTZ NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS wa_worker_nodes (
+      node_id TEXT PRIMARY KEY,
+      owner_id TEXT,
+      node_name TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'STANDBY',
+      platform TEXT,
+      last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      otp_sent_count INT NOT NULL DEFAULT 0
+    );
+    ALTER TABLE wa_worker_nodes ADD COLUMN IF NOT EXISTS owner_id TEXT;
+    CREATE INDEX IF NOT EXISTS idx_wa_worker_nodes_owner ON wa_worker_nodes (owner_id);
 
     CREATE TABLE IF NOT EXISTS wa_jobs (
       id TEXT PRIMARY KEY,

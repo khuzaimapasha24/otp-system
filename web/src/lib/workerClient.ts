@@ -7,19 +7,27 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function getBridgeWorkerOnline(): Promise<{
+async function getBridgeWorkerOnline(sessionId?: string): Promise<{
   pool: NonNullable<Awaited<ReturnType<typeof getDbPool>>>;
   isFresh: boolean;
 } | null> {
   const pool = await getDbPool();
   if (!pool) return null;
 
+  // In multi-tenant mobile mode, each user's phone heartbeats their own wa_worker_state row (id = sessionId).
+  // Also allow legacy global worker ('__worker__', 'primary') or any active worker when listing /sessions.
+  const idsToCheck =
+    sessionId && sessionId !== 'default'
+      ? [sessionId, '__worker__', 'primary']
+      : ['__worker__', 'primary'];
+
   const { rows } = await pool.query(
     `SELECT EXTRACT(EPOCH FROM (NOW() - heartbeat_at)) AS age_seconds
      FROM wa_worker_state
-     WHERE id IN ('__worker__', 'primary')
-     ORDER BY heartbeat_at DESC
-     LIMIT 1`
+     WHERE id = ANY($1::text[])
+     ORDER BY (id = $2) DESC, heartbeat_at DESC
+     LIMIT 1`,
+    [idsToCheck, sessionId || '__worker__']
   );
 
   if (!rows[0]) return null;
@@ -83,42 +91,56 @@ async function callViaNeonBridge<T>(
   path: string,
   options: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number }
 ): Promise<{ handled: boolean; ok: boolean; status: number; data: T & { error?: string } }> {
-  const bridge = await getBridgeWorkerOnline().catch(() => null);
+  const basePath = path.split('?')[0];
+  const sessionId = extractSessionId(path, options.body);
+
+  // Admin /sessions view works as long as PostgreSQL is available (shows every user's live/offline phone state)
+  if (basePath === '/sessions' && (options.method || 'GET') === 'GET') {
+    const pool = await getDbPool().catch(() => null);
+    if (!pool) {
+      return {
+        handled: false,
+        ok: false,
+        status: 503,
+        data: { error: 'Database unavailable.' } as T & { error?: string },
+      };
+    }
+    const { rows } = await pool.query(
+      `SELECT id, status, connected, qr_data_url, user_json, storage_mode, last_error, queue_length, heartbeat_at,
+              EXTRACT(EPOCH FROM (NOW() - heartbeat_at)) AS age_seconds
+       FROM wa_worker_state
+       WHERE id NOT IN ('__worker__', 'primary')
+       ORDER BY heartbeat_at DESC`
+    );
+    const sessions = rows.map((row) => {
+      const fresh = Number(row.age_seconds ?? 9999) <= WORKER_HEARTBEAT_TTL_SECONDS;
+      return {
+        sessionId: String(row.id),
+        status: fresh ? String(row.status || 'DISCONNECTED') : 'WORKER_OFFLINE',
+        connected: fresh && Boolean(row.connected),
+        qrDataUrl: null,
+        user: row.user_json || null,
+        storageMode: row.storage_mode || 'mobile-cloud',
+        lastError: fresh ? (row.last_error || null) : 'Phone worker offline',
+        queueLength: Number(row.queue_length || 0),
+        timestamp: row.heartbeat_at ? new Date(row.heartbeat_at).toISOString() : new Date().toISOString(),
+      };
+    });
+    return {
+      handled: true,
+      ok: true,
+      status: 200,
+      data: { ok: true, sessions } as unknown as T & { error?: string },
+    };
+  }
+
+  const bridge = await getBridgeWorkerOnline(sessionId).catch(() => null);
   if (!bridge || !bridge.isFresh) {
     return {
       handled: false,
       ok: false,
       status: 503,
       data: { error: 'WhatsApp worker is offline.' } as T & { error?: string },
-    };
-  }
-
-  const basePath = path.split('?')[0];
-  const sessionId = extractSessionId(path, options.body);
-
-  if (basePath === '/sessions' && (options.method || 'GET') === 'GET') {
-    const { rows } = await bridge.pool.query(
-      `SELECT id, status, connected, qr_data_url, user_json, storage_mode, last_error, queue_length, heartbeat_at
-       FROM wa_worker_state
-       WHERE id NOT IN ('__worker__', 'primary')
-       ORDER BY heartbeat_at DESC`
-    );
-    const sessions = rows.map((row) => ({
-      sessionId: String(row.id),
-      status: String(row.status || 'DISCONNECTED'),
-      connected: Boolean(row.connected),
-      qrDataUrl: null,
-      user: row.user_json || null,
-      storageMode: row.storage_mode || 'neon-postgres',
-      lastError: row.last_error || null,
-      queueLength: Number(row.queue_length || 0),
-      timestamp: row.heartbeat_at ? new Date(row.heartbeat_at).toISOString() : new Date().toISOString(),
-    }));
-    return {
-      handled: true,
-      ok: true,
-      status: 200,
-      data: { ok: true, sessions } as unknown as T & { error?: string },
     };
   }
 

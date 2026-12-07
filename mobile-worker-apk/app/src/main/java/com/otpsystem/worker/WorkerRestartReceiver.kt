@@ -20,7 +20,7 @@ class WorkerRestartReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         val cfg = WorkerConfig.load(context)
-        if (!cfg.shouldRun || cfg.databaseUrl.isBlank()) return
+        if (!cfg.shouldRun || !cfg.isLoggedIn()) return
 
         val reason = intent?.getStringExtra(EXTRA_REASON) ?: "Watchdog"
         val pendingResult = goAsync()

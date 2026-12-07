@@ -59,6 +59,15 @@ import java.util.TimeZone
 
 class MainActivity : AppCompatActivity() {
 
+    // Login Gate & Root Switcher
+    private lateinit var loginGateContainer: View
+    private lateinit var mainAppContainer: View
+    private lateinit var tvLoginError: TextView
+    private lateinit var etLoginEmail: EditText
+    private lateinit var etLoginPassword: EditText
+    private lateinit var btnLoginSubmit: Button
+    private lateinit var btnOpenPortalSignup: Button
+
     // Header
     private lateinit var tvVersionSubtitle: TextView
     private lateinit var tvRoleBadge: TextView
@@ -91,6 +100,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvHomeEventCount: TextView
     private lateinit var tvOnlineNodes: TextView
     private lateinit var btnToggleWorker: Button
+    private lateinit var cardQrPairing: LinearLayout
+    private lateinit var ivQrCode: ImageView
+    private lateinit var btnOpenPortalQr: Button
     private lateinit var tvHomeHealthSummary: TextView
     private lateinit var btnHomeOpenLogs: Button
     private lateinit var btnHomeOpenSettings: Button
@@ -130,11 +142,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swHideRecents: SwitchCompat
     private lateinit var tvOtaStatus: TextView
     private lateinit var swAutoStart: SwitchCompat
+    private lateinit var tvAccountName: TextView
+    private lateinit var tvAccountEmail: TextView
+    private lateinit var tvAccountRoleBadge: TextView
     private lateinit var etDeviceName: EditText
-    private lateinit var etDatabaseUrl: EditText
-    private lateinit var etWorkerSecret: EditText
-    private lateinit var btnPasteEnv: Button
     private lateinit var btnSaveConfig: Button
+    private lateinit var btnSignOut: Button
 
     private val uiScope = CoroutineScope(Dispatchers.Main + Job())
     private var pollJob: Job? = null
@@ -147,6 +160,7 @@ class MainActivity : AppCompatActivity() {
     private var searchQuery = ""
     private var cachedLogs: List<JSONObject> = emptyList()
     private var lastAvatarDataUrl: String? = null
+    private var lastQrDataUrl: String? = null
     private var lastLogsFetchMs = 0L
     private var bindingConfigUi = false
 
@@ -160,6 +174,7 @@ class MainActivity : AppCompatActivity() {
         setupListeners()
         requestNotificationPermissionIfNeeded()
         updateBatteryButtonState()
+        syncAuthGateUi()
         syncRecentsShield(WorkerConfig.load(this).shouldRun)
         setupBackToBackgroundHandler()
 
@@ -184,10 +199,14 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         autoRevivedThisResume = false
+        syncAuthGateUi()
         updateBatteryButtonState()
         syncRecentsShield(WorkerConfig.load(this).shouldRun)
-        startPollingStatus()
-        refreshActivityLogs(force = true)
+        if (WorkerConfig.load(this).isLoggedIn()) {
+            verifySessionWithServer()
+            startPollingStatus()
+            refreshActivityLogs(force = true)
+        }
     }
 
     override fun onPause() {
@@ -240,6 +259,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        loginGateContainer = findViewById(R.id.loginGateContainer)
+        mainAppContainer = findViewById(R.id.mainAppContainer)
+        tvLoginError = findViewById(R.id.tvLoginError)
+        etLoginEmail = findViewById(R.id.etLoginEmail)
+        etLoginPassword = findViewById(R.id.etLoginPassword)
+        btnLoginSubmit = findViewById(R.id.btnLoginSubmit)
+        btnOpenPortalSignup = findViewById(R.id.btnOpenPortalSignup)
+
         tvVersionSubtitle = findViewById(R.id.tvVersionSubtitle)
         tvRoleBadge = findViewById(R.id.tvRoleBadge)
 
@@ -269,6 +296,9 @@ class MainActivity : AppCompatActivity() {
         tvHomeEventCount = findViewById(R.id.tvHomeEventCount)
         tvOnlineNodes = findViewById(R.id.tvOnlineNodes)
         btnToggleWorker = findViewById(R.id.btnToggleWorker)
+        cardQrPairing = findViewById(R.id.cardQrPairing)
+        ivQrCode = findViewById(R.id.ivQrCode)
+        btnOpenPortalQr = findViewById(R.id.btnOpenPortalQr)
         tvHomeHealthSummary = findViewById(R.id.tvHomeHealthSummary)
         btnHomeOpenLogs = findViewById(R.id.btnHomeOpenLogs)
         btnHomeOpenSettings = findViewById(R.id.btnHomeOpenSettings)
@@ -306,11 +336,179 @@ class MainActivity : AppCompatActivity() {
         swHideRecents = findViewById(R.id.swHideRecents)
         tvOtaStatus = findViewById(R.id.tvOtaStatus)
         swAutoStart = findViewById(R.id.swAutoStart)
+        tvAccountName = findViewById(R.id.tvAccountName)
+        tvAccountEmail = findViewById(R.id.tvAccountEmail)
+        tvAccountRoleBadge = findViewById(R.id.tvAccountRoleBadge)
         etDeviceName = findViewById(R.id.etDeviceName)
-        etDatabaseUrl = findViewById(R.id.etDatabaseUrl)
-        etWorkerSecret = findViewById(R.id.etWorkerSecret)
-        btnPasteEnv = findViewById(R.id.btnPasteEnv)
         btnSaveConfig = findViewById(R.id.btnSaveConfig)
+        btnSignOut = findViewById(R.id.btnSignOut)
+    }
+
+    private fun syncAuthGateUi() {
+        val cfg = WorkerConfig.load(this)
+        val loggedIn = cfg.isLoggedIn()
+        loginGateContainer.visibility = if (loggedIn) View.GONE else View.VISIBLE
+        mainAppContainer.visibility = if (loggedIn) View.VISIBLE else View.GONE
+
+        if (loggedIn) {
+            tvAccountName.text = cfg.userName.ifBlank { "Portal User" }
+            tvAccountEmail.text = cfg.userEmail
+            val isAdmin = cfg.userRole.equals("admin", ignoreCase = true)
+            tvAccountRoleBadge.text = if (isAdmin) "ADMIN" else "USER"
+            if (isAdmin) {
+                tvAccountRoleBadge.setBackgroundResource(R.drawable.bg_badge_active)
+                tvAccountRoleBadge.setTextColor(Color.parseColor("#6EE7B7"))
+            } else {
+                tvAccountRoleBadge.setBackgroundResource(R.drawable.bg_badge_standby)
+                tvAccountRoleBadge.setTextColor(Color.parseColor("#7DD3FC"))
+            }
+        }
+    }
+
+    private fun performPortalLogin() {
+        val email = etLoginEmail.text.toString().trim().lowercase(Locale.ROOT)
+        val password = etLoginPassword.text.toString()
+        if (email.isBlank() || password.isBlank()) {
+            tvLoginError.text = "Please enter both your Portal email and password."
+            tvLoginError.visibility = View.VISIBLE
+            return
+        }
+
+        tvLoginError.visibility = View.GONE
+        btnLoginSubmit.isEnabled = false
+        btnLoginSubmit.text = "Signing in..."
+
+        uiScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                callPortalLoginApi(email, password)
+            }
+            btnLoginSubmit.isEnabled = true
+            btnLoginSubmit.text = "Sign In"
+
+            val ok = result.optBoolean("ok", false)
+            val token = result.optString("token", "")
+            val userObj = result.optJSONObject("user")
+            if (ok && token.isNotBlank() && userObj != null) {
+                WorkerConfig.saveLoginSession(
+                    context = applicationContext,
+                    token = token,
+                    userId = userObj.optString("id", ""),
+                    userName = userObj.optString("name", ""),
+                    userEmail = userObj.optString("email", email),
+                    userRole = userObj.optString("role", "user")
+                )
+                etLoginPassword.setText("")
+                loadConfigIntoUi()
+                syncAuthGateUi()
+                switchTab(0)
+                startPollingStatus()
+                Toast.makeText(this@MainActivity, "Signed in as ${userObj.optString("name", email)}!", Toast.LENGTH_SHORT).show()
+            } else {
+                tvLoginError.text = result.optString("error", "Sign in failed. Check your email & password.")
+                tvLoginError.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun callPortalLoginApi(email: String, password: String): JSONObject {
+        var conn: HttpURLConnection? = null
+        return try {
+            val cfg = WorkerConfig.load(applicationContext)
+            val base = cfg.updateServerUrl.trimEnd('/')
+            conn = (URL("$base/api/mobile/login").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 12000
+                readTimeout = 15000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val payload = JSONObject().apply {
+                put("email", email)
+                put("password", password)
+                put("deviceName", cfg.deviceName)
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (body.isNotBlank()) JSONObject(body) else JSONObject().put("error", "HTTP ${conn.responseCode}")
+        } catch (e: Exception) {
+            JSONObject().put("error", "Network error: ${e.message ?: "Unable to reach server"}")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun verifySessionWithServer() {
+        val cfg = WorkerConfig.load(this)
+        if (!cfg.isLoggedIn()) return
+        uiScope.launch {
+            val statusAndUser = withContext(Dispatchers.IO) {
+                var conn: HttpURLConnection? = null
+                try {
+                    val base = cfg.updateServerUrl.trimEnd('/')
+                    conn = (URL("$base/api/mobile/me").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        setRequestProperty("Authorization", "Bearer ${cfg.mobileToken}")
+                    }
+                    val code = conn.responseCode
+                    if (code == 401) return@withContext 401 to null
+                    if (code == 200) {
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        return@withContext 200 to JSONObject(body).optJSONObject("user")
+                    }
+                    code to null
+                } catch (_: Exception) {
+                    0 to null
+                } finally {
+                    conn?.disconnect()
+                }
+            }
+            if (statusAndUser.first == 401) {
+                performSignOut("Session expired or account removed. Please sign in again.")
+            } else if (statusAndUser.first == 200 && statusAndUser.second != null) {
+                val u = statusAndUser.second!!
+                val fresh = WorkerConfig.load(this@MainActivity)
+                if (fresh.isLoggedIn()) {
+                    WorkerConfig.save(
+                        this@MainActivity,
+                        fresh.copy(
+                            userName = u.optString("name", fresh.userName),
+                            userEmail = u.optString("email", fresh.userEmail),
+                            userRole = u.optString("role", fresh.userRole)
+                        )
+                    )
+                    syncAuthGateUi()
+                }
+            }
+        }
+    }
+
+    private fun performSignOut(notice: String? = null) {
+        pollJob?.cancel()
+        syncRecentsShield(false)
+        WorkerForegroundService.cancelAllWatchdogs(applicationContext)
+        val stopIntent = Intent(this, WorkerForegroundService::class.java).apply {
+            action = WorkerForegroundService.ACTION_STOP
+        }
+        try {
+            startService(stopIntent)
+        } catch (_: Exception) {}
+        WorkerConfig.clearLoginSession(applicationContext)
+        workerOnline = false
+        cachedLogs = emptyList()
+        lastAvatarDataUrl = null
+        lastQrDataUrl = null
+        ivWaAvatar.setImageResource(R.drawable.ic_stat_worker)
+        cardQrPairing.visibility = View.GONE
+        syncAuthGateUi()
+        if (!notice.isNullOrBlank()) {
+            tvLoginError.text = notice
+            tvLoginError.visibility = View.VISIBLE
+        } else {
+            tvLoginError.visibility = View.GONE
+            Toast.makeText(this, "Signed out cleanly.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun switchTab(index: Int) {
@@ -408,8 +606,6 @@ class MainActivity : AppCompatActivity() {
         val cfg = WorkerConfig.load(this)
         tvVersionSubtitle.text = "v${BuildConfig.VERSION_NAME} • Worker: ${cfg.workerVersion}"
         etDeviceName.setText(cfg.deviceName)
-        etDatabaseUrl.setText(cfg.databaseUrl)
-        etWorkerSecret.setText(cfg.workerSecret)
         swAutoStart.isChecked = cfg.autoStart
         swHideRecents.isChecked = cfg.hideFromRecents
         swNotifyLogs.isChecked = cfg.notifyActivityLogs
@@ -427,8 +623,6 @@ class MainActivity : AppCompatActivity() {
         val base = WorkerConfig.load(this)
         val updated = base.copy(
             deviceName = etDeviceName.text.toString().trim().ifEmpty { base.deviceName },
-            databaseUrl = etDatabaseUrl.text.toString().trim(),
-            workerSecret = etWorkerSecret.text.toString().trim(),
             autoStart = swAutoStart.isChecked,
             hideFromRecents = swHideRecents.isChecked,
             notifyActivityLogs = swNotifyLogs.isChecked,
@@ -443,6 +637,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
+        btnLoginSubmit.setOnClickListener { performPortalLogin() }
+        val openPortal = {
+            try {
+                val url = WorkerConfig.load(this).updateServerUrl.ifBlank { WorkerConfig.DEFAULT_CLOUD_URL }
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (_: Exception) {}
+        }
+        btnOpenPortalSignup.setOnClickListener { openPortal() }
+        btnOpenPortalQr.setOnClickListener { openPortal() }
+        btnSignOut.setOnClickListener { performSignOut() }
+
         tabHome.setOnClickListener { switchTab(0) }
         tabLogs.setOnClickListener { switchTab(1) }
         tabSettings.setOnClickListener { switchTab(2) }
@@ -484,7 +689,7 @@ class MainActivity : AppCompatActivity() {
 
         btnSaveConfig.setOnClickListener {
             saveConfigFromUi()
-            Toast.makeText(this, "Config saved!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Device name saved!", Toast.LENGTH_SHORT).show()
         }
 
         val prefListener = { _: Any, _: Boolean ->
@@ -498,37 +703,6 @@ class MainActivity : AppCompatActivity() {
         swNotifyFailedOnly.setOnCheckedChangeListener(prefListener)
         swNotifyUpdates.setOnCheckedChangeListener(prefListener)
 
-        btnPasteEnv.setOnClickListener {
-            val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val text = cb.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
-            if (text.isBlank()) {
-                Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-
-            var parsed = false
-            for (rawLine in text.lines()) {
-                val line = rawLine.trim()
-                if (line.startsWith("DATABASE_URL=")) {
-                    etDatabaseUrl.setText(line.removePrefix("DATABASE_URL=").trim().trim('"'))
-                    parsed = true
-                } else if (line.startsWith("WORKER_SECRET=")) {
-                    etWorkerSecret.setText(line.removePrefix("WORKER_SECRET=").trim().trim('"'))
-                    parsed = true
-                }
-            }
-            if (!parsed && text.startsWith("postgres")) {
-                etDatabaseUrl.setText(text.trim())
-                parsed = true
-            }
-            if (parsed) {
-                saveConfigFromUi()
-                Toast.makeText(this, "Pasted and saved config!", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, "No DATABASE_URL or WORKER_SECRET found in clipboard", Toast.LENGTH_SHORT).show()
-            }
-        }
-
         btnToggleWorker.setOnClickListener {
             val cfg = WorkerConfig.load(this)
             if (workerOnline || cfg.shouldRun) {
@@ -541,9 +715,8 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Stopping 24/7 server & releasing leader lease...", Toast.LENGTH_SHORT).show()
             } else {
                 val saved = saveConfigFromUi()
-                if (saved.databaseUrl.isBlank()) {
-                    Toast.makeText(this, "Please enter DATABASE_URL in Settings first!", Toast.LENGTH_LONG).show()
-                    switchTab(2)
+                if (!saved.isLoggedIn()) {
+                    syncAuthGateUi()
                     return@setOnClickListener
                 }
                 WorkerConfig.recordServerStart(this)
@@ -1091,8 +1264,9 @@ class MainActivity : AppCompatActivity() {
 
         if (json == null) {
             workerOnline = false
+            cardQrPairing.visibility = View.GONE
 
-            if (cfg.shouldRun && cfg.databaseUrl.isNotBlank()) {
+            if (cfg.shouldRun && cfg.isLoggedIn()) {
                 if (!autoRevivedThisResume) {
                     autoRevivedThisResume = true
                     val startIntent = Intent(this, WorkerForegroundService::class.java).apply {
@@ -1132,6 +1306,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        if (json.optBoolean("authRevoked", false)) {
+            performSignOut("Your session expired or was revoked. Please sign in again.")
+            return
+        }
+
         workerOnline = true
         val role = json.optString("role", "STARTING")
         val leaderName = json.optString("leaderName", "Unknown")
@@ -1144,6 +1323,7 @@ class MainActivity : AppCompatActivity() {
         var waLabel = if (cfg.lastPhone.isNotBlank()) "+${cfg.lastPhone}" else "Waiting QR"
         var waName = "WhatsApp Device"
         var waAvatar: String? = null
+        var waQrDataUrl: String? = null
         val sessions = json.optJSONArray("sessions")
         if (sessions != null && sessions.length() > 0) {
             for (i in 0 until sessions.length()) {
@@ -1155,7 +1335,13 @@ class MainActivity : AppCompatActivity() {
                     waLabel = if (p.isNotBlank()) "+$p" else "Connected"
                     if (n.isNotBlank()) waName = n
                     if (av.isNotBlank()) waAvatar = av
+                    waQrDataUrl = null
                     break
+                } else if (s.optString("status") == "WAITING_QR") {
+                    val qr = if (s.isNull("qrDataUrl")) "" else s.optString("qrDataUrl", "")
+                    if (qr.isNotBlank()) waQrDataUrl = qr
+                    waLabel = "Scan QR to Pair"
+                    waName = "Open WhatsApp → Linked Devices"
                 }
             }
         } else if (role == "STANDBY") {
@@ -1164,6 +1350,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         updateWaAvatar(waAvatar)
+        updateQrPairingCard(waQrDataUrl)
 
         when (role) {
             "ACTIVE" -> {
@@ -1202,6 +1389,32 @@ class MainActivity : AppCompatActivity() {
         btnToggleWorker.text = "Stop Worker"
         btnToggleWorker.setBackgroundColor(Color.parseColor("#E11D48"))
         btnToggleWorker.setTextColor(Color.parseColor("#FFFFFF"))
+    }
+
+    private fun updateQrPairingCard(qrDataUrl: String?) {
+        if (qrDataUrl.isNullOrBlank()) {
+            lastQrDataUrl = null
+            cardQrPairing.visibility = View.GONE
+            return
+        }
+        cardQrPairing.visibility = View.VISIBLE
+        if (qrDataUrl == lastQrDataUrl) return
+        lastQrDataUrl = qrDataUrl
+        uiScope.launch {
+            val bmp = withContext(Dispatchers.Default) {
+                try {
+                    val comma = qrDataUrl.indexOf(',')
+                    val b64 = if (comma >= 0) qrDataUrl.substring(comma + 1) else qrDataUrl
+                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (bmp != null) {
+                ivQrCode.setImageBitmap(bmp)
+            }
+        }
     }
 
     private fun formatUptime(sec: Int): String {

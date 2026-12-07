@@ -13,7 +13,7 @@ import androidx.core.content.ContextCompat
 class NotificationDeleteReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val cfg = WorkerConfig.load(context)
-        if (cfg.shouldRun && cfg.databaseUrl.isNotBlank()) {
+        if (cfg.shouldRun && cfg.isLoggedIn()) {
             val restoreIntent = Intent(context, WorkerForegroundService::class.java).apply {
                 action = WorkerForegroundService.ACTION_RESTORE_NOTIFICATION
             }

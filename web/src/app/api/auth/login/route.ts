@@ -30,6 +30,7 @@ export async function POST(req: NextRequest) {
     }
 
     await addActivityLog({
+      ownerId: result.user.id,
       category: 'AUTH',
       actor: `${result.user.name} (${result.user.email})`,
       target: 'Dashboard',

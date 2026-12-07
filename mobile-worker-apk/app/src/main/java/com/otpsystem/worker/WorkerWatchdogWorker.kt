@@ -53,7 +53,7 @@ class WorkerWatchdogWorker(
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val cfg = WorkerConfig.load(applicationContext)
-        if (!cfg.shouldRun || cfg.databaseUrl.isBlank()) {
+        if (!cfg.shouldRun || !cfg.isLoggedIn()) {
             return@withContext Result.success()
         }
 

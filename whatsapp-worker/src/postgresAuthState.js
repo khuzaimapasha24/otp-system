@@ -7,6 +7,7 @@ import {
   proto,
   useMultiFileAuthState,
 } from '@whiskeysockets/baileys';
+import { loadCloudAuthState } from './cloudAuthState.js';
 
 const LOCAL_AUTH_ROOT = path.resolve(process.cwd(), 'auth_info');
 
@@ -76,6 +77,13 @@ export async function getPgPool() {
  * Lists all session IDs that already have persisted WhatsApp credentials.
  */
 export async function listStoredSessionIds() {
+  const cloudUrl = (process.env.CLOUD_API_URL || '').trim().replace(/\/+$/, '');
+  const mobileToken = (process.env.MOBILE_TOKEN || '').trim();
+  const mobileUserId = (process.env.MOBILE_USER_ID || '').trim();
+  if (cloudUrl && mobileToken && mobileUserId) {
+    return [sanitizeSessionId(mobileUserId)];
+  }
+
   const pool = await getPgPool();
   if (pool) {
     const { rows } = await pool.query(
@@ -97,6 +105,14 @@ export async function listStoredSessionIds() {
  */
 export async function loadAuthState(rawSessionId = 'default') {
   const sessionId = sanitizeSessionId(rawSessionId);
+
+  // Zero-secret Cloud Mobile SaaS mode: all WhatsApp credentials go through user-scoped HTTPS API
+  const cloudUrl = (process.env.CLOUD_API_URL || '').trim().replace(/\/+$/, '');
+  const mobileToken = (process.env.MOBILE_TOKEN || '').trim();
+  if (cloudUrl && mobileToken) {
+    return loadCloudAuthState(sessionId, cloudUrl, mobileToken);
+  }
+
   const pool = await getPgPool();
 
   if (!pool) {
