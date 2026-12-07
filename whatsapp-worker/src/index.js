@@ -9,8 +9,8 @@ import crypto from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
 import { LeaderElection } from './leaderElection.js';
-import { startNeonBridge, stopNeonBridge } from './neonBridge.js';
-import { closeDbConnection } from './postgresAuthState.js';
+import { forceHeartbeat, startNeonBridge, stopNeonBridge } from './neonBridge.js';
+import { closeDbConnection, getPgPool } from './postgresAuthState.js';
 import { waPool } from './whatsapp.js';
 
 const app = express();
@@ -137,6 +137,82 @@ app.post('/shutdown', (req, res) => {
   setTimeout(() => shutdown('APP_STOP'), 100);
 });
 
+// Local loopback keepalive triggered by Android Foreground Service / NetworkCallback
+app.post('/keepalive', async (req, res) => {
+  const ip = req.socket?.remoteAddress || '';
+  const isLoopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+  if (!isLoopback) {
+    return res.status(403).json({ error: 'Loopback only.' });
+  }
+  const nodeState = election.getState();
+  if (!ENABLE_LEADER_ELECTION || nodeState.isLeader) {
+    waPool.ensureAliveAll();
+    forceHeartbeat().catch(() => {});
+  }
+  return res.json({ ok: true, role: nodeState.role, bridgeActive });
+});
+
+// Local loopback Activity Logs endpoint for the Android Mobile App Activity Logs tab
+app.get('/activity-logs', async (req, res) => {
+  const ip = req.socket?.remoteAddress || '';
+  const isLoopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+  if (!isLoopback) {
+    return requireWorkerSecret(req, res, () => handleActivityLogs(req, res));
+  }
+  return handleActivityLogs(req, res);
+});
+
+async function handleActivityLogs(req, res) {
+  try {
+    const pool = await getPgPool();
+    if (!pool) {
+      return res.json({ ok: true, logs: [] });
+    }
+    const rawCat = String(req.query.category || 'ALL').trim().toUpperCase();
+    const validCategories = ['OTP', 'WHATSAPP', 'AUTH', 'API_KEY'];
+    const limit = Math.min(100, Math.max(10, Number(req.query.limit || 50)));
+
+    let rows;
+    if (validCategories.includes(rawCat)) {
+      const result = await pool.query(
+        `SELECT id, category, actor, target, action, status, code, detail, created_at
+         FROM activity_logs
+         WHERE category = $1
+         ORDER BY created_at DESC
+         LIMIT $2`,
+        [rawCat, limit]
+      );
+      rows = result.rows;
+    } else {
+      const result = await pool.query(
+        `SELECT id, category, actor, target, action, status, code, detail, created_at
+         FROM activity_logs
+         ORDER BY created_at DESC
+         LIMIT $1`,
+        [limit]
+      );
+      rows = result.rows;
+    }
+
+    return res.json({
+      ok: true,
+      logs: rows.map((r) => ({
+        id: String(r.id),
+        category: String(r.category || 'OTP'),
+        actor: String(r.actor || ''),
+        target: String(r.target || ''),
+        action: String(r.action || ''),
+        status: String(r.status || 'SUCCESS'),
+        code: String(r.code || ''),
+        detail: r.detail ? String(r.detail) : '',
+        createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+      })),
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message || 'Failed to load logs', logs: [] });
+  }
+}
+
 function sendNodeStatus(res) {
   const nodeState = election.getState();
   const sessions = waPool.getAllStatuses().map((s) => ({
@@ -145,6 +221,7 @@ function sendNodeStatus(res) {
     connected: s.connected,
     phone: s.user?.phone || null,
     name: s.user?.name || null,
+    avatarDataUrl: s.user?.avatarDataUrl || null,
     lastError: s.lastError || null,
   }));
   res.json({

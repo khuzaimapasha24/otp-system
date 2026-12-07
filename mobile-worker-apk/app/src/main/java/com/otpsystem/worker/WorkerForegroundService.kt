@@ -9,6 +9,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -43,6 +45,8 @@ class WorkerForegroundService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var monitorExecutor: ScheduledExecutorService? = null
     private var otaExecutor: ScheduledExecutorService? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var monitorTickCount = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -75,6 +79,7 @@ class WorkerForegroundService : Service() {
         }
 
         acquireLocks()
+        registerNetworkKeepaliveCallback()
         scheduleWatchdogAlarm()
         WorkerWatchdogJobService.schedule(applicationContext)
         startNodeRuntimeIfNeeded()
@@ -250,12 +255,54 @@ class WorkerForegroundService : Service() {
         }
     }
 
+    private fun registerNetworkKeepaliveCallback() {
+        if (networkCallback != null) return
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    if (!stopping.get()) {
+                        Thread { pingLocalKeepalive() }.start()
+                    }
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: Exception) {}
+    }
+
+    private fun unregisterNetworkKeepaliveCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {}
+    }
+
+    private fun pingLocalKeepalive() {
+        try {
+            val conn = (URL("http://127.0.0.1:4000/keepalive").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 2000
+                readTimeout = 3000
+            }
+            conn.responseCode
+            conn.disconnect()
+        } catch (_: Exception) {}
+    }
+
     private fun startStatusMonitor() {
         if (monitorExecutor != null) return
         monitorExecutor = Executors.newSingleThreadScheduledExecutor().apply {
             scheduleWithFixedDelay({
                 if (stopping.get()) return@scheduleWithFixedDelay
                 try {
+                    monitorTickCount += 1
+                    // Every 20s (4 ticks), nudge Node.js to flush Supabase heartbeat & verify WA socket
+                    if (monitorTickCount % 4 == 0) {
+                        pingLocalKeepalive()
+                    }
                     val conn = (URL("http://127.0.0.1:4000/node-status").openConnection() as HttpURLConnection).apply {
                         connectTimeout = 2000
                         readTimeout = 2000
@@ -329,6 +376,7 @@ class WorkerForegroundService : Service() {
                     appendLog(WorkerConfig.logFile(applicationContext), "[ANDROID] Worker stopped by user.\n")
                 }
                 releaseLocks()
+                unregisterNetworkKeepaliveCallback()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 Process.killProcess(Process.myPid())
@@ -384,6 +432,7 @@ class WorkerForegroundService : Service() {
             scheduleImmediateRevive(1500L)
         }
         releaseLocks()
+        unregisterNetworkKeepaliveCallback()
         super.onDestroy()
     }
 

@@ -30,9 +30,16 @@ export async function getPgPool() {
     pgPool = new Pool({
       connectionString,
       max: 8,
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 10000,
+      idleTimeoutMillis: 20000,
+      connectionTimeoutMillis: 8000,
+      query_timeout: 12000,
+      statement_timeout: 12000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10000,
       ssl: isLocal ? false : { rejectUnauthorized: false },
+    });
+    pgPool.on('error', (err) => {
+      console.warn('[PG] Idle connection error (pool will auto-reconnect):', err.message);
     });
   }
 

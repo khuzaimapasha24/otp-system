@@ -8,15 +8,24 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Base64
+import android.view.LayoutInflater
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -34,24 +43,65 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 class MainActivity : AppCompatActivity() {
 
+    // Header
     private lateinit var tvVersionSubtitle: TextView
     private lateinit var tvRoleBadge: TextView
+
+    // Sections (3 separate tabs)
+    private lateinit var sectionHome: View
+    private lateinit var sectionLogs: View
+    private lateinit var sectionSettings: View
+    private lateinit var tabHome: LinearLayout
+    private lateinit var tabLogs: LinearLayout
+    private lateinit var tabSettings: LinearLayout
+    private lateinit var tvTabHomeLabel: TextView
+    private lateinit var tvTabLogsLabel: TextView
+    private lateinit var tvTabSettingsLabel: TextView
+
+    // Tab 1: Home
     private lateinit var cardApkUpdate: LinearLayout
     private lateinit var tvApkUpdateTitle: TextView
     private lateinit var tvApkUpdateNotes: TextView
     private lateinit var btnInstallApkUpdate: Button
+    private lateinit var ivWaAvatar: ImageView
+    private lateinit var tvWaPhone: TextView
+    private lateinit var tvWaName: TextView
     private lateinit var tvStatusHeadline: TextView
     private lateinit var tvStatusDetail: TextView
-    private lateinit var tvWaPhone: TextView
     private lateinit var tvOtpCount: TextView
     private lateinit var tvOnlineNodes: TextView
     private lateinit var btnToggleWorker: Button
+    private lateinit var tvHomeHealthSummary: TextView
+    private lateinit var btnHomeOpenLogs: Button
+    private lateinit var btnHomeOpenSettings: Button
+
+    // Tab 2: Activity Logs
+    private lateinit var tvLogsSubtitle: TextView
+    private lateinit var btnRefreshActivityLogs: Button
+    private lateinit var chipAll: TextView
+    private lateinit var chipOtp: TextView
+    private lateinit var chipWhatsApp: TextView
+    private lateinit var chipAuth: TextView
+    private lateinit var chipApiKey: TextView
+    private lateinit var chipSystem: TextView
+    private lateinit var tvActivityLogsEmpty: TextView
+    private lateinit var logsListContainer: LinearLayout
+    private lateinit var systemConsoleCard: LinearLayout
+    private lateinit var tvLogs: TextView
+    private lateinit var tvClearLogs: TextView
+
+    // Tab 3: Settings
     private lateinit var btnBatteryFix: Button
     private lateinit var btnCheckUpdates: Button
     private lateinit var btnOemAutoStart: Button
@@ -62,8 +112,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etWorkerSecret: EditText
     private lateinit var btnPasteEnv: Button
     private lateinit var btnSaveConfig: Button
-    private lateinit var tvLogs: TextView
-    private lateinit var tvClearLogs: TextView
 
     private val uiScope = CoroutineScope(Dispatchers.Main + Job())
     private var pollJob: Job? = null
@@ -71,6 +119,10 @@ class MainActivity : AppCompatActivity() {
     private var currentConfig: WorkerConfigData? = null
     private var pendingApkUrl: String? = null
     private var autoRevivedThisResume = false
+    private var currentTab = 0 // 0=Home, 1=Activity Logs, 2=Settings
+    private var selectedLogFilter = "ALL" // ALL | OTP | WHATSAPP | AUTH | API_KEY | SYSTEM
+    private var lastAvatarDataUrl: String? = null
+    private var lastLogsFetchMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,6 +136,7 @@ class MainActivity : AppCompatActivity() {
         updateBatteryButtonState()
         syncRecentsShield(WorkerConfig.load(this).shouldRun)
         setupBackToBackgroundHandler()
+        switchTab(0)
         checkUpdatesInBackground(silent = true)
     }
 
@@ -93,6 +146,9 @@ class MainActivity : AppCompatActivity() {
         updateBatteryButtonState()
         syncRecentsShield(WorkerConfig.load(this).shouldRun)
         startPollingStatus()
+        if (currentTab == 1 && selectedLogFilter != "SYSTEM") {
+            refreshActivityLogs(force = true)
+        }
     }
 
     override fun onPause() {
@@ -106,11 +162,15 @@ class MainActivity : AppCompatActivity() {
         syncRecentsShield(WorkerConfig.load(this).shouldRun)
     }
 
-    /**
-     * Hides OTP Worker from Android's Recents switcher while running 24/7 so tapping
-     * "Clear All" or swiping recent apps on Infinix XOS / Xiaomi / Samsung CANNOT kill the worker!
-     * Reopen anytime from the persistent notification or app icon.
-     */
+    private fun applySystemBarInsets() {
+        val root = findViewById<View>(R.id.rootContainer) ?: return
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+    }
+
     private fun syncRecentsShield(protect: Boolean) {
         try {
             val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -120,18 +180,13 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {}
     }
 
-    private fun applySystemBarInsets() {
-        val root = findViewById<View>(R.id.rootScrollView) ?: return
-        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
-        }
-    }
-
     private fun setupBackToBackgroundHandler() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (currentTab != 0) {
+                    switchTab(0)
+                    return
+                }
                 if (WorkerConfig.load(this@MainActivity).shouldRun) {
                     syncRecentsShield(true)
                     moveTaskToBack(true)
@@ -146,16 +201,47 @@ class MainActivity : AppCompatActivity() {
     private fun bindViews() {
         tvVersionSubtitle = findViewById(R.id.tvVersionSubtitle)
         tvRoleBadge = findViewById(R.id.tvRoleBadge)
+
+        sectionHome = findViewById(R.id.sectionHome)
+        sectionLogs = findViewById(R.id.sectionLogs)
+        sectionSettings = findViewById(R.id.sectionSettings)
+        tabHome = findViewById(R.id.tabHome)
+        tabLogs = findViewById(R.id.tabLogs)
+        tabSettings = findViewById(R.id.tabSettings)
+        tvTabHomeLabel = findViewById(R.id.tvTabHomeLabel)
+        tvTabLogsLabel = findViewById(R.id.tvTabLogsLabel)
+        tvTabSettingsLabel = findViewById(R.id.tvTabSettingsLabel)
+
         cardApkUpdate = findViewById(R.id.cardApkUpdate)
         tvApkUpdateTitle = findViewById(R.id.tvApkUpdateTitle)
         tvApkUpdateNotes = findViewById(R.id.tvApkUpdateNotes)
         btnInstallApkUpdate = findViewById(R.id.btnInstallApkUpdate)
+        ivWaAvatar = findViewById(R.id.ivWaAvatar)
+        tvWaPhone = findViewById(R.id.tvWaPhone)
+        tvWaName = findViewById(R.id.tvWaName)
         tvStatusHeadline = findViewById(R.id.tvStatusHeadline)
         tvStatusDetail = findViewById(R.id.tvStatusDetail)
-        tvWaPhone = findViewById(R.id.tvWaPhone)
         tvOtpCount = findViewById(R.id.tvOtpCount)
         tvOnlineNodes = findViewById(R.id.tvOnlineNodes)
         btnToggleWorker = findViewById(R.id.btnToggleWorker)
+        tvHomeHealthSummary = findViewById(R.id.tvHomeHealthSummary)
+        btnHomeOpenLogs = findViewById(R.id.btnHomeOpenLogs)
+        btnHomeOpenSettings = findViewById(R.id.btnHomeOpenSettings)
+
+        tvLogsSubtitle = findViewById(R.id.tvLogsSubtitle)
+        btnRefreshActivityLogs = findViewById(R.id.btnRefreshActivityLogs)
+        chipAll = findViewById(R.id.chipAll)
+        chipOtp = findViewById(R.id.chipOtp)
+        chipWhatsApp = findViewById(R.id.chipWhatsApp)
+        chipAuth = findViewById(R.id.chipAuth)
+        chipApiKey = findViewById(R.id.chipApiKey)
+        chipSystem = findViewById(R.id.chipSystem)
+        tvActivityLogsEmpty = findViewById(R.id.tvActivityLogsEmpty)
+        logsListContainer = findViewById(R.id.logsListContainer)
+        systemConsoleCard = findViewById(R.id.systemConsoleCard)
+        tvLogs = findViewById(R.id.tvLogs)
+        tvClearLogs = findViewById(R.id.tvClearLogs)
+
         btnBatteryFix = findViewById(R.id.btnBatteryFix)
         btnCheckUpdates = findViewById(R.id.btnCheckUpdates)
         btnOemAutoStart = findViewById(R.id.btnOemAutoStart)
@@ -166,8 +252,60 @@ class MainActivity : AppCompatActivity() {
         etWorkerSecret = findViewById(R.id.etWorkerSecret)
         btnPasteEnv = findViewById(R.id.btnPasteEnv)
         btnSaveConfig = findViewById(R.id.btnSaveConfig)
-        tvLogs = findViewById(R.id.tvLogs)
-        tvClearLogs = findViewById(R.id.tvClearLogs)
+    }
+
+    private fun switchTab(index: Int) {
+        currentTab = index
+        sectionHome.visibility = if (index == 0) View.VISIBLE else View.GONE
+        sectionLogs.visibility = if (index == 1) View.VISIBLE else View.GONE
+        sectionSettings.visibility = if (index == 2) View.VISIBLE else View.GONE
+
+        val tabs = listOf(tabHome to tvTabHomeLabel, tabLogs to tvTabLogsLabel, tabSettings to tvTabSettingsLabel)
+        tabs.forEachIndexed { idx, (container, label) ->
+            if (idx == index) {
+                container.setBackgroundResource(R.drawable.bg_tab_active)
+                label.setTextColor(Color.parseColor("#6EE7B7"))
+            } else {
+                container.setBackgroundColor(Color.TRANSPARENT)
+                label.setTextColor(Color.parseColor("#94A3B8"))
+            }
+        }
+
+        if (index == 1 && selectedLogFilter != "SYSTEM") {
+            refreshActivityLogs(force = true)
+        }
+    }
+
+    private fun selectLogFilter(filter: String) {
+        selectedLogFilter = filter
+        val chips = listOf(
+            "ALL" to chipAll,
+            "OTP" to chipOtp,
+            "WHATSAPP" to chipWhatsApp,
+            "AUTH" to chipAuth,
+            "API_KEY" to chipApiKey,
+            "SYSTEM" to chipSystem
+        )
+        for ((key, view) in chips) {
+            if (key == filter) {
+                view.setBackgroundResource(R.drawable.bg_chip_active)
+                view.setTextColor(Color.parseColor("#ECFDF5"))
+            } else {
+                view.setBackgroundResource(R.drawable.bg_chip_idle)
+                view.setTextColor(Color.parseColor("#CBD5E1"))
+            }
+        }
+
+        if (filter == "SYSTEM") {
+            logsListContainer.visibility = View.GONE
+            tvActivityLogsEmpty.visibility = View.GONE
+            systemConsoleCard.visibility = View.VISIBLE
+            tvLogsSubtitle.text = "Live embedded Node.js & OTA console output"
+        } else {
+            systemConsoleCard.visibility = View.GONE
+            logsListContainer.visibility = View.VISIBLE
+            refreshActivityLogs(force = true)
+        }
     }
 
     private fun loadConfigIntoUi() {
@@ -179,7 +317,6 @@ class MainActivity : AppCompatActivity() {
         etWorkerSecret.setText(cfg.workerSecret)
         swAutoStart.isChecked = cfg.autoStart
 
-        // Show saved stats immediately so reopening app never flashes zeroes
         if (cfg.lastPhone.isNotBlank()) tvWaPhone.text = "+${cfg.lastPhone}"
         tvOtpCount.text = cfg.lastOtpCount.toString()
         tvOnlineNodes.text = cfg.lastOnlineNodes.toString()
@@ -199,6 +336,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
+        tabHome.setOnClickListener { switchTab(0) }
+        tabLogs.setOnClickListener { switchTab(1) }
+        tabSettings.setOnClickListener { switchTab(2) }
+        btnHomeOpenLogs.setOnClickListener { switchTab(1) }
+        btnHomeOpenSettings.setOnClickListener { switchTab(2) }
+
+        chipAll.setOnClickListener { selectLogFilter("ALL") }
+        chipOtp.setOnClickListener { selectLogFilter("OTP") }
+        chipWhatsApp.setOnClickListener { selectLogFilter("WHATSAPP") }
+        chipAuth.setOnClickListener { selectLogFilter("AUTH") }
+        chipApiKey.setOnClickListener { selectLogFilter("API_KEY") }
+        chipSystem.setOnClickListener { selectLogFilter("SYSTEM") }
+
+        btnRefreshActivityLogs.setOnClickListener {
+            if (selectedLogFilter == "SYSTEM") {
+                tvLogs.text = readLogTail()
+            } else {
+                refreshActivityLogs(force = true)
+            }
+        }
+
         btnSaveConfig.setOnClickListener {
             saveConfigFromUi()
             Toast.makeText(this, "Config saved!", Toast.LENGTH_SHORT).show()
@@ -252,7 +410,8 @@ class MainActivity : AppCompatActivity() {
             } else {
                 val saved = saveConfigFromUi()
                 if (saved.databaseUrl.isBlank()) {
-                    Toast.makeText(this, "Please enter DATABASE_URL first!", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Please enter DATABASE_URL in Settings first!", Toast.LENGTH_LONG).show()
+                    switchTab(2)
                     return@setOnClickListener
                 }
                 WorkerConfig.setShouldRun(this, true)
@@ -265,17 +424,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        btnBatteryFix.setOnClickListener {
-            requestIgnoreBatteryOptimizations()
-        }
-
-        btnCheckUpdates.setOnClickListener {
-            checkUpdatesInBackground(silent = false)
-        }
-
-        btnOemAutoStart.setOnClickListener {
-            openOemAutoStartSettings()
-        }
+        btnBatteryFix.setOnClickListener { requestIgnoreBatteryOptimizations() }
+        btnCheckUpdates.setOnClickListener { checkUpdatesInBackground(silent = false) }
+        btnOemAutoStart.setOnClickListener { openOemAutoStartSettings() }
 
         btnInstallApkUpdate.setOnClickListener {
             val url = pendingApkUrl ?: return@setOnClickListener
@@ -287,6 +438,133 @@ class MainActivity : AppCompatActivity() {
                 WorkerConfig.logFile(this).writeText("")
                 tvLogs.text = "Logs cleared."
             } catch (_: Exception) {}
+        }
+    }
+
+    private fun refreshActivityLogs(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastLogsFetchMs < 8000L) return
+        lastLogsFetchMs = now
+
+        btnRefreshActivityLogs.isEnabled = false
+        btnRefreshActivityLogs.text = "..."
+
+        uiScope.launch {
+            val logsArray = withContext(Dispatchers.IO) {
+                fetchLocalActivityLogs(selectedLogFilter)
+            }
+            btnRefreshActivityLogs.isEnabled = true
+            btnRefreshActivityLogs.text = "Refresh"
+
+            if (selectedLogFilter == "SYSTEM") return@launch
+
+            logsListContainer.removeAllViews()
+            if (logsArray == null) {
+                tvLogsSubtitle.text = "Start worker to view Supabase Activity Logs"
+                tvActivityLogsEmpty.text = "Worker is offline. Start the 24/7 worker on Home tab to load live Activity Logs."
+                tvActivityLogsEmpty.visibility = View.VISIBLE
+                return@launch
+            }
+
+            if (logsArray.length() == 0) {
+                tvLogsSubtitle.text = "0 matching events ($selectedLogFilter)"
+                tvActivityLogsEmpty.text = "No activity logs found for $selectedLogFilter yet."
+                tvActivityLogsEmpty.visibility = View.VISIBLE
+                return@launch
+            }
+
+            tvActivityLogsEmpty.visibility = View.GONE
+            tvLogsSubtitle.text = "${logsArray.length()} recent events • Filter: $selectedLogFilter"
+            val inflater = LayoutInflater.from(this@MainActivity)
+
+            for (i in 0 until logsArray.length()) {
+                val item = logsArray.optJSONObject(i) ?: continue
+                val card = inflater.inflate(R.layout.item_activity_log, logsListContainer, false)
+
+                val tvCategory = card.findViewById<TextView>(R.id.tvLogCategory)
+                val tvStatus = card.findViewById<TextView>(R.id.tvLogStatus)
+                val tvTime = card.findViewById<TextView>(R.id.tvLogTime)
+                val tvTitle = card.findViewById<TextView>(R.id.tvLogTitle)
+                val tvActor = card.findViewById<TextView>(R.id.tvLogActor)
+                val tvDetail = card.findViewById<TextView>(R.id.tvLogDetail)
+
+                val category = item.optString("category", "OTP")
+                val status = item.optString("status", "SUCCESS")
+                val action = item.optString("action", "EVENT")
+                val target = item.optString("target", "")
+                val actor = item.optString("actor", "")
+                val code = item.optString("code", "")
+                val detail = item.optString("detail", "")
+                val createdAt = item.optString("createdAt", "")
+
+                tvCategory.text = category
+                tvCategory.setTextColor(
+                    when (category) {
+                        "OTP" -> Color.parseColor("#38BDF8")
+                        "WHATSAPP" -> Color.parseColor("#34D399")
+                        "AUTH" -> Color.parseColor("#C084FC")
+                        "API_KEY" -> Color.parseColor("#FBBF24")
+                        else -> Color.parseColor("#CBD5E1")
+                    }
+                )
+
+                tvStatus.text = status
+                if (status == "SUCCESS") {
+                    tvStatus.setBackgroundResource(R.drawable.bg_badge_active)
+                    tvStatus.setTextColor(Color.parseColor("#6EE7B7"))
+                } else {
+                    tvStatus.setBackgroundResource(R.drawable.bg_status_failed)
+                    tvStatus.setTextColor(Color.parseColor("#FDA4AF"))
+                }
+
+                tvTime.text = formatIsoTime(createdAt)
+                tvTitle.text = if (target.isNotBlank()) "$action • $target" else action
+                tvActor.text = listOf(actor, code).filter { it.isNotBlank() }.joinToString(" • ")
+
+                if (detail.isNotBlank()) {
+                    tvDetail.text = detail
+                    tvDetail.visibility = View.VISIBLE
+                } else {
+                    tvDetail.visibility = View.GONE
+                }
+
+                logsListContainer.addView(card)
+            }
+        }
+    }
+
+    private fun fetchLocalActivityLogs(category: String): JSONArray? {
+        return try {
+            val urlStr = "http://127.0.0.1:4000/activity-logs?category=$category&limit=50"
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 2500
+                readTimeout = 4000
+            }
+            if (conn.responseCode == 200) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                val json = JSONObject(body)
+                if (json.optBoolean("ok", false)) json.optJSONArray("logs") ?: JSONArray() else null
+            } else {
+                conn.disconnect()
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun formatIsoTime(iso: String): String {
+        if (iso.isBlank()) return ""
+        return try {
+            val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val date: Date = parser.parse(iso) ?: return iso.take(16)
+            val formatter = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
+            formatter.format(date)
+        } catch (_: Exception) {
+            iso.replace("T", " ").take(16)
         }
     }
 
@@ -364,18 +642,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun openOemAutoStartSettings() {
         val oemIntents = listOf(
-            // Infinix / Tecno / Itel (Transsion XOS / HiOS) Phone Master Auto-Start
             Intent().setComponent(ComponentName("com.transsion.phonemaster", "com.cyin.himgr.autostart.AutoStartActivity")),
             Intent().setComponent(ComponentName("com.transsion.phonemaster", "com.transsion.phonemaster.autostart.AutoStartActivity")),
             Intent().setComponent(ComponentName("com.transsion.phoenix", "com.transsion.phoenix.autostart.AutoStartActivity")),
-            // Xiaomi / Redmi / Poco
             Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")),
-            // OPPO / Realme / OnePlus
             Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")),
             Intent().setComponent(ComponentName("com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity")),
-            // Vivo / iQOO
             Intent().setComponent(ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")),
-            // Samsung Device Care / App Battery
             Intent().setComponent(ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity")),
             Intent().setComponent(ComponentName("com.samsung.android.sm", "com.samsung.android.sm.ui.battery.BatteryActivity"))
         )
@@ -390,7 +663,6 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {}
         }
 
-        // Universal fallback: App Info -> Battery -> Unrestricted
         try {
             val appSettings = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.parse("package:$packageName")
@@ -422,6 +694,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateBatteryButtonState() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val exempt = pm.isIgnoringBatteryOptimizations(packageName)
+        val shouldRun = WorkerConfig.load(this).shouldRun
         if (exempt) {
             btnBatteryFix.text = "24/7 Battery: ON ✓"
             btnBatteryFix.setTextColor(Color.parseColor("#34D399"))
@@ -429,6 +702,9 @@ class MainActivity : AppCompatActivity() {
             btnBatteryFix.text = "Allow 24/7 Battery"
             btnBatteryFix.setTextColor(Color.parseColor("#FBBF24"))
         }
+        val batStr = if (exempt) "Unrestricted Battery: ON ✓" else "Battery Optimization: Tap Settings to fix"
+        val shieldStr = if (shouldRun) "Recents-Shield: ACTIVE (Safe from Clear All)" else "Recents-Shield: Standby"
+        tvHomeHealthSummary.text = "• $batStr\n• $shieldStr\n• TCP KeepAlive + 10s Heartbeat: Enabled"
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -449,7 +725,10 @@ class MainActivity : AppCompatActivity() {
                 val logsTail = withContext(Dispatchers.IO) { readLogTail() }
                 val cfg = withContext(Dispatchers.IO) { WorkerConfig.load(this@MainActivity) }
                 renderState(statusJson, logsTail, cfg)
-                delay(2000)
+                if (currentTab == 1 && selectedLogFilter != "SYSTEM" && statusJson != null) {
+                    refreshActivityLogs(force = false)
+                }
+                delay(2500)
             }
         }
     }
@@ -478,20 +757,64 @@ class MainActivity : AppCompatActivity() {
             val file = WorkerConfig.logFile(this)
             if (!file.exists()) return "No logs yet."
             val lines = file.readLines()
-            if (lines.isEmpty()) "No logs yet." else lines.takeLast(28).joinToString("\n")
+            if (lines.isEmpty()) "No logs yet." else lines.takeLast(35).joinToString("\n")
         } catch (_: Exception) {
             "Unable to read logs."
+        }
+    }
+
+    private fun updateWaAvatar(avatarDataUrl: String?) {
+        if (avatarDataUrl.isNullOrBlank()) {
+            if (lastAvatarDataUrl != null) {
+                lastAvatarDataUrl = null
+                ivWaAvatar.setImageResource(R.drawable.ic_stat_worker)
+            }
+            return
+        }
+        if (avatarDataUrl == lastAvatarDataUrl) return
+        lastAvatarDataUrl = avatarDataUrl
+
+        uiScope.launch {
+            val circular = withContext(Dispatchers.Default) {
+                decodeCircularDataUrl(avatarDataUrl)
+            }
+            if (circular != null) {
+                ivWaAvatar.setImageBitmap(circular)
+            }
+        }
+    }
+
+    private fun decodeCircularDataUrl(dataUrl: String): Bitmap? {
+        return try {
+            val comma = dataUrl.indexOf(',')
+            val b64 = if (comma >= 0) dataUrl.substring(comma + 1) else dataUrl
+            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            val src = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            val size = minOf(src.width, src.height)
+            val xOff = (src.width - size) / 2
+            val yOff = (src.height - size) / 2
+            val squared = Bitmap.createBitmap(src, xOff, yOff, size, size)
+            val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val r = size / 2f
+            canvas.drawCircle(r, r, r, paint)
+            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+            canvas.drawBitmap(squared, 0f, 0f, paint)
+            out
+        } catch (_: Exception) {
+            null
         }
     }
 
     private fun renderState(json: JSONObject?, logsTail: String, cfg: WorkerConfigData) {
         tvLogs.text = logsTail
         tvVersionSubtitle.text = "v${BuildConfig.VERSION_NAME} • Worker: ${cfg.workerVersion}"
+        updateBatteryButtonState()
 
         if (json == null) {
             workerOnline = false
 
-            // If user wanted worker running, auto-revive immediately instead of resetting to STOPPED!
             if (cfg.shouldRun && cfg.databaseUrl.isNotBlank()) {
                 if (!autoRevivedThisResume) {
                     autoRevivedThisResume = true
@@ -506,8 +829,9 @@ class MainActivity : AppCompatActivity() {
                 tvRoleBadge.setBackgroundResource(R.drawable.bg_badge_standby)
                 tvRoleBadge.setTextColor(Color.parseColor("#FDE68A"))
                 tvStatusHeadline.text = "Starting 24/7 Worker..."
-                tvStatusDetail.text = "Booting embedded Node.js runtime & reconnecting to Supabase..."
+                tvStatusDetail.text = "Booting embedded Node.js runtime & connecting to Supabase..."
                 tvWaPhone.text = if (cfg.lastPhone.isNotBlank()) "+${cfg.lastPhone}" else "Connecting..."
+                tvWaName.text = "Reconnecting WhatsApp session"
                 tvOtpCount.text = cfg.lastOtpCount.toString()
                 tvOnlineNodes.text = cfg.lastOnlineNodes.toString()
                 btnToggleWorker.text = "Stop Worker"
@@ -520,8 +844,9 @@ class MainActivity : AppCompatActivity() {
             tvRoleBadge.setBackgroundResource(R.drawable.bg_badge_stopped)
             tvRoleBadge.setTextColor(Color.parseColor("#CBD5E1"))
             tvStatusHeadline.text = "Worker Offline"
-            tvStatusDetail.text = "Tap Start 24/7 Worker below. Once started, it keeps running even if you close this app."
-            tvWaPhone.text = if (cfg.lastPhone.isNotBlank()) "+${cfg.lastPhone}" else "—"
+            tvStatusDetail.text = "Tap Start 24/7 Worker below. Once started, it stays live even if you close this app."
+            tvWaPhone.text = if (cfg.lastPhone.isNotBlank()) "+${cfg.lastPhone}" else "Not Connected"
+            tvWaName.text = "WhatsApp Device"
             tvOtpCount.text = cfg.lastOtpCount.toString()
             tvOnlineNodes.text = "0"
             btnToggleWorker.text = "Start 24/7 Worker"
@@ -540,19 +865,28 @@ class MainActivity : AppCompatActivity() {
         val lastErr = json.optString("lastError", "")
 
         var waLabel = if (cfg.lastPhone.isNotBlank()) "+${cfg.lastPhone}" else "Waiting QR"
+        var waName = "WhatsApp Device"
+        var waAvatar: String? = null
         val sessions = json.optJSONArray("sessions")
         if (sessions != null && sessions.length() > 0) {
             for (i in 0 until sessions.length()) {
                 val s = sessions.optJSONObject(i) ?: continue
                 if (s.optBoolean("connected", false)) {
                     val p = s.optString("phone", "")
+                    val n = if (s.isNull("name")) "" else s.optString("name", "")
+                    val av = if (s.isNull("avatarDataUrl")) "" else s.optString("avatarDataUrl", "")
                     waLabel = if (p.isNotBlank()) "+$p" else "Connected"
+                    if (n.isNotBlank()) waName = n
+                    if (av.isNotBlank()) waAvatar = av
                     break
                 }
             }
         } else if (role == "STANDBY") {
-            waLabel = "Standby"
+            waLabel = "Hot Standby"
+            waName = "Watching active leader"
         }
+
+        updateWaAvatar(waAvatar)
 
         when (role) {
             "ACTIVE" -> {
@@ -562,9 +896,9 @@ class MainActivity : AppCompatActivity() {
                 tvStatusHeadline.text = "Delivering Live OTPs (${formatUptime(uptimeSec)})"
                 val standby = (onlineCount - 1).coerceAtLeast(0)
                 tvStatusDetail.text = if (standby > 0) {
-                    "Active Leader • $standby standby phone(s) ready. Safe to close app — runs 24/7."
+                    "Active Leader • $standby standby phone(s) ready • 24/7 KeepAlive active."
                 } else {
-                    "Active Leader • Safe to close app — keeps running 24/7 in background."
+                    "Active Leader • Safe to minimize or clear Recents — runs 24/7."
                 }
             }
             "STANDBY" -> {
@@ -584,6 +918,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         tvWaPhone.text = waLabel
+        tvWaName.text = waName
         tvOtpCount.text = otpSent.toString()
         tvOnlineNodes.text = onlineCount.toString()
 

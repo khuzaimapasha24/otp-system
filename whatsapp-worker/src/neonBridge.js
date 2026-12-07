@@ -7,8 +7,11 @@ let heartbeatTimer = null;
 let cleanupTimer = null;
 let unsubscribeState = null;
 let isPolling = false;
+let pollStartedAt = 0;
 let isPushingState = false;
+let pushStartedAt = 0;
 let pendingStatePush = false;
+let activePool = null;
 
 async function ensureBridgeTables(pool) {
   await pool.query(`
@@ -73,10 +76,14 @@ async function upsertSessionState(pool, s) {
 async function pushAllStates(pool, singleSnapshot) {
   if (stopped) return;
   if (isPushingState) {
-    pendingStatePush = true;
-    return;
+    if (Date.now() - pushStartedAt < 20000) {
+      pendingStatePush = true;
+      return;
+    }
+    console.warn('[BRIDGE] Previous state push stalled >20s; resetting lock.');
   }
   isPushingState = true;
+  pushStartedAt = Date.now();
   try {
     // Always maintain a '__worker__' heartbeat row so web knows the worker is online
     await pool.query(
@@ -167,8 +174,13 @@ async function executeJob(pool, job) {
 }
 
 async function pollJobs(pool) {
-  if (stopped || isPolling) return;
+  if (stopped) return;
+  if (isPolling) {
+    if (Date.now() - pollStartedAt < 20000) return;
+    console.warn('[BRIDGE] Previous job poll stalled >20s; resetting lock.');
+  }
   isPolling = true;
+  pollStartedAt = Date.now();
   try {
     const { rows } = await pool.query(`
       UPDATE wa_jobs
@@ -204,6 +216,7 @@ export async function startNeonBridge() {
   }
 
   stopped = false;
+  activePool = pool;
   await ensureBridgeTables(pool);
   await pushAllStates(pool);
 
@@ -231,8 +244,15 @@ export async function startNeonBridge() {
   return true;
 }
 
+export async function forceHeartbeat() {
+  if (stopped || !activePool) return false;
+  await pushAllStates(activePool);
+  return true;
+}
+
 export function stopNeonBridge() {
   stopped = true;
+  activePool = null;
   if (unsubscribeState) {
     unsubscribeState();
     unsubscribeState = null;
