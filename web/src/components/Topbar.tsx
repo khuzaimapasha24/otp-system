@@ -14,7 +14,15 @@ export function Topbar({ onOpenMobileSidebar }: TopbarProps) {
   const pathname = usePathname();
   const { currentUser, wa, theme, toggleTheme, logout, logoutLoading } = useDashboard();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+
+  const waAvatarSrc =
+    wa?.connected ? (wa.user?.avatarDataUrl || wa.user?.avatarUrl || null) : null;
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [waAvatarSrc]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -107,7 +115,18 @@ export function Topbar({ onOpenMobileSidebar }: TopbarProps) {
           title={`${currentUser?.name || 'Account'} · ${statusMeta.label}`}
           className="relative flex h-10 w-10 items-center justify-center rounded-full bg-emerald-50 text-sm font-bold text-emerald-700 ring-2 ring-emerald-200/80 transition hover:ring-emerald-400 focus:outline-none focus:ring-emerald-500 dark:bg-emerald-950/80 dark:text-emerald-300 dark:ring-emerald-800/80 dark:hover:ring-emerald-500"
         >
-          <span>{initials}</span>
+          {waAvatarSrc && !avatarFailed ? (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              src={waAvatarSrc}
+              alt={wa?.user?.name || currentUser?.name || 'WhatsApp profile'}
+              referrerPolicy="no-referrer"
+              onError={() => setAvatarFailed(true)}
+              className="h-full w-full rounded-full object-cover"
+            />
+          ) : (
+            <span>{initials}</span>
+          )}
           {/* Status Dot: Green = Connected, Yellow = Scan to connect / Connecting, Red = Disconnected */}
           <span
             aria-label={statusMeta.label}

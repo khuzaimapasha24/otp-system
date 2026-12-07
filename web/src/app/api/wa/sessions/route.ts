@@ -9,7 +9,13 @@ interface WorkerSession {
   sessionId: string;
   status: string;
   connected: boolean;
-  user: { id: string; phone: string; name: string } | null;
+  user: {
+    id: string;
+    phone: string;
+    name: string;
+    avatarUrl?: string | null;
+    avatarDataUrl?: string | null;
+  } | null;
   lastError?: string | null;
   queueLength?: number;
   timestamp?: string;

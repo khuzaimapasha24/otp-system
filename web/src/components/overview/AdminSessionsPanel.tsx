@@ -153,8 +153,38 @@ export function AdminSessionsPanel() {
                           </p>
                         )}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-slate-700 dark:text-slate-300">
-                        {s.user?.phone ? `+${s.user.phone}` : 'Not paired'}
+                      <td className="whitespace-nowrap px-4 py-3">
+                        {s.user?.phone ? (
+                          <div className="flex items-center gap-2.5">
+                            {s.user.avatarDataUrl || s.user.avatarUrl ? (
+                              /* eslint-disable-next-line @next/next/no-img-element */
+                              <img
+                                src={s.user.avatarDataUrl || s.user.avatarUrl || ''}
+                                alt={s.user.name || `+${s.user.phone}`}
+                                referrerPolicy="no-referrer"
+                                className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-emerald-500/60"
+                              />
+                            ) : (
+                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[11px] font-bold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                                {(s.user.name || s.ownerName || 'W').charAt(0).toUpperCase()}
+                              </span>
+                            )}
+                            <div>
+                              <p className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                                +{s.user.phone}
+                              </p>
+                              {s.user.name && (
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  {s.user.name}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="font-mono text-slate-400 dark:text-slate-500">
+                            Not paired
+                          </span>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3">
                         <span

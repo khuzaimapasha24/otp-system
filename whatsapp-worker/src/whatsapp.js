@@ -2,6 +2,7 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  jidNormalizedUser,
   makeCacheableSignalKeyStore,
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
@@ -47,6 +48,9 @@ class WhatsAppSession {
     this.sendQueue = [];
     this.isProcessingQueue = false;
     this.jidCache = new Map();
+    this.avatarRetryTimer = null;
+    this.avatarFetchInFlight = false;
+    this.avatarFetchedAt = 0;
   }
 
   emitState() {
@@ -78,6 +82,10 @@ class WhatsAppSession {
     if (!targetSock) return;
     if (this.sock === targetSock) {
       this.sock = null;
+    }
+    if (this.avatarRetryTimer) {
+      clearTimeout(this.avatarRetryTimer);
+      this.avatarRetryTimer = null;
     }
     try {
       targetSock.ev?.removeAllListeners?.('connection.update');
@@ -186,9 +194,13 @@ class WhatsAppSession {
             id: rawId,
             phone: cleanPhone,
             name: sock.user?.name || 'WhatsApp Device',
+            avatarUrl: null,
+            avatarDataUrl: null,
           };
+          this.avatarFetchedAt = 0;
           console.log(`[WA:${this.sessionId}] Connected as +${cleanPhone} (${this.storageMode})`);
           this.emitState();
+          this.refreshProfilePicture(sock, true);
         }
 
         if (connection === 'close') {
@@ -295,11 +307,106 @@ class WhatsAppSession {
     await this.start();
   }
 
+  async downloadImageAsDataUrl(url, maxBytes = 250 * 1024) {
+    if (!url || typeof url !== 'string') return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) return null;
+      const contentType = (res.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+      if (!contentType.startsWith('image/')) return null;
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length === 0 || buf.length > maxBytes) return null;
+      return `data:${contentType};base64,${buf.toString('base64')}`;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async refreshProfilePicture(targetSock = this.sock, allowRetry = false) {
+    if (!targetSock || this.sock !== targetSock || this.status !== 'CONNECTED' || !this.user) {
+      return;
+    }
+    if (this.avatarFetchInFlight) return;
+    this.avatarFetchInFlight = true;
+
+    try {
+      const candidateJids = [];
+      if (targetSock.user?.id) candidateJids.push(jidNormalizedUser(targetSock.user.id));
+      if (this.user.phone) {
+        const pnJid = `${this.user.phone}@s.whatsapp.net`;
+        if (!candidateJids.includes(pnJid)) candidateJids.push(pnJid);
+      }
+
+      let avatarUrl = null;
+      let avatarDataUrl = null;
+
+      for (const jid of candidateJids) {
+        // Try full image first (crisp on retina), fall back to preview thumbnail if too large or unavailable
+        for (const kind of ['image', 'preview']) {
+          try {
+            const url = await targetSock.profilePictureUrl(jid, kind, 10000);
+            if (!url) continue;
+            if (!avatarUrl) avatarUrl = url;
+            const dataUrl = await this.downloadImageAsDataUrl(url, kind === 'image' ? 250 * 1024 : 150 * 1024);
+            if (dataUrl) {
+              avatarUrl = url;
+              avatarDataUrl = dataUrl;
+              break;
+            }
+          } catch {
+            // Try next resolution / JID
+          }
+        }
+        if (avatarDataUrl) break;
+      }
+
+      if (this.sock !== targetSock || !this.user) return;
+
+      this.avatarFetchedAt = Date.now();
+      const changed =
+        this.user.avatarUrl !== avatarUrl || this.user.avatarDataUrl !== avatarDataUrl;
+
+      if (avatarUrl || avatarDataUrl) {
+        this.user = {
+          ...this.user,
+          avatarUrl,
+          avatarDataUrl,
+        };
+        if (changed) {
+          console.log(
+            `[WA:${this.sessionId}] Profile picture synced (${avatarDataUrl ? `${Math.round(avatarDataUrl.length / 1024)}KB cached` : 'URL only'}).`
+          );
+          this.emitState();
+        }
+      } else if (allowRetry) {
+        // Some newly paired sessions need a couple seconds before WA returns profile pic
+        if (this.avatarRetryTimer) clearTimeout(this.avatarRetryTimer);
+        this.avatarRetryTimer = setTimeout(() => {
+          this.avatarRetryTimer = null;
+          this.refreshProfilePicture(targetSock, false);
+        }, 6000);
+      }
+    } finally {
+      this.avatarFetchInFlight = false;
+    }
+  }
+
   ensureAlive() {
     const isReplaced = Boolean(this.lastError && this.lastError.includes('replaced by another'));
     if (this.status === 'DISCONNECTED' && !this.isStarting && !this.reconnectTimer && !isReplaced) {
       console.log(`[WA:${this.sessionId}] Health check triggered self-healing reconnect...`);
       this.start();
+    } else if (
+      this.status === 'CONNECTED' &&
+      this.sock &&
+      this.user &&
+      Date.now() - this.avatarFetchedAt > 30 * 60 * 1000
+    ) {
+      this.refreshProfilePicture(this.sock, false);
     }
   }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircleIcon, RefreshIcon } from '@/components/Icons';
 import { DeviceCardSkeleton, NoticeState, StatusBanner } from '@/components/ui/Feedback';
 import { useDashboard } from '@/context/DashboardContext';
@@ -16,6 +16,13 @@ export function WhatsAppDeviceCard() {
   } = useDashboard();
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [notice, setNotice] = useState<NoticeState | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  const avatarSrc = wa?.user?.avatarDataUrl || wa?.user?.avatarUrl || null;
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [avatarSrc]);
 
   async function handleDisconnect() {
     setConfirmDisconnect(false);
@@ -76,8 +83,29 @@ export function WhatsAppDeviceCard() {
       ) : wa.connected && wa.user ? (
         <div className="space-y-5">
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-5 text-center dark:border-emerald-800/70 dark:bg-emerald-950/40">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-600 text-white">
-              <CheckCircleIcon className="h-6 w-6" />
+            <div className="relative mx-auto mb-3.5 h-20 w-20">
+              {avatarSrc && !avatarFailed ? (
+                <>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={avatarSrc}
+                    alt={`${wa.user.name || `+${wa.user.phone}`} WhatsApp profile photo`}
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarFailed(true)}
+                    className="h-20 w-20 rounded-full object-cover shadow-md ring-2 ring-emerald-500/90 ring-offset-2 ring-offset-emerald-50 dark:ring-emerald-400/90 dark:ring-offset-emerald-950"
+                  />
+                  <span
+                    title="WhatsApp Connected"
+                    className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-white shadow ring-2 ring-emerald-50 dark:ring-emerald-950"
+                  >
+                    <CheckCircleIcon className="h-4 w-4" />
+                  </span>
+                </>
+              ) : (
+                <div className="flex h-20 w-20 items-center justify-center rounded-full bg-emerald-600 text-white shadow-md ring-2 ring-emerald-400/50 ring-offset-2 ring-offset-emerald-50 dark:ring-offset-emerald-950">
+                  <CheckCircleIcon className="h-9 w-9" />
+                </div>
+              )}
             </div>
             <p className="text-xs font-medium uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
               Active Session
