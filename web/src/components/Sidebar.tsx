@@ -1,15 +1,18 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   ActivityIcon,
   CloseIcon,
   CodeIcon,
+  DownloadIcon,
   KeyIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
   QrIcon,
+  SmartphoneIcon,
   UsersIcon,
 } from '@/components/Icons';
 import { useDashboard } from '@/context/DashboardContext';
@@ -39,6 +42,30 @@ export function Sidebar({
   const { currentUser } = useDashboard();
   const isAdmin = currentUser?.role === 'admin';
   const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
+
+  const [apkMeta, setApkMeta] = useState<{ version: string; url: string } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/worker-update', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.ok || !data?.apkUrl) return;
+        setApkMeta({
+          version: String(data.apkVersionName || 'latest'),
+          url: String(data.apkUrl),
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const apkDownloadHref = apkMeta?.url || '/api/worker-update/download';
+  const apkFileName = apkMeta?.version
+    ? `whatsapp-otp-worker-v${apkMeta.version}.apk`
+    : 'whatsapp-otp-worker.apk';
 
   const renderContent = (isCollapsed: boolean, isMobile = false) => (
     <div className="flex h-full flex-col bg-white dark:bg-slate-900">
@@ -133,6 +160,54 @@ export function Sidebar({
             );
           })}
         </nav>
+      </div>
+
+      {/* Android Worker APK Download Card */}
+      <div className={isCollapsed ? 'px-2 pb-3' : 'px-3 pb-3'}>
+        {isCollapsed ? (
+          <a
+            href={apkDownloadHref}
+            download={apkFileName}
+            title={`Download Android Worker APK${apkMeta?.version ? ` (v${apkMeta.version})` : ''}`}
+            aria-label="Download Android Worker APK"
+            className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-200/80 bg-emerald-50 text-emerald-700 shadow-sm transition hover:bg-emerald-100 hover:text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/70"
+          >
+            <DownloadIcon className="h-4 w-4" />
+          </a>
+        ) : (
+          <div className="rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/90 via-white to-emerald-50/40 p-3.5 shadow-sm dark:border-emerald-800/60 dark:from-emerald-950/60 dark:via-slate-900 dark:to-emerald-950/30">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-600/10 text-emerald-600 ring-1 ring-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-400 dark:ring-emerald-400/20">
+                  <SmartphoneIcon className="h-4 w-4" />
+                </span>
+                <div className="min-w-0 leading-tight">
+                  <p className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
+                    Android Worker
+                  </p>
+                  <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    24/7 Mobile Gateway
+                  </p>
+                </div>
+              </div>
+              {apkMeta?.version && (
+                <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-900/70 dark:text-emerald-300 dark:ring-emerald-700/60">
+                  v{apkMeta.version}
+                </span>
+              )}
+            </div>
+
+            <a
+              href={apkDownloadHref}
+              download={apkFileName}
+              onClick={onCloseMobile}
+              className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.99] dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+            >
+              <DownloadIcon className="h-3.5 w-3.5" />
+              <span>Download APK</span>
+            </a>
+          </div>
+        )}
       </div>
 
       {/* Footer / Expand Button when collapsed */}
