@@ -3,6 +3,8 @@ export interface WaStatus {
   status: 'INITIALIZING' | 'WAITING_QR' | 'CONNECTED' | 'DISCONNECTED' | 'WORKER_OFFLINE';
   connected: boolean;
   qrDataUrl: string | null;
+  pairingCode?: string | null;
+  pairingPhone?: string | null;
   user: {
     id: string;
     phone: string;

@@ -1,46 +1,76 @@
 import { BufferJSON, initAuthCreds, proto } from '@whiskeysockets/baileys';
 
-async function cloudFetchJson(baseUrl, token, path, options = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs || 15000);
-  try {
-    const res = await fetch(`${baseUrl}${path}`, {
-      method: options.method || 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-      signal: controller.signal,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const err = new Error(data?.error || `Cloud API returned HTTP ${res.status}`);
-      err.statusCode = res.status;
-      throw err;
-    }
-    return data;
-  } finally {
-    clearTimeout(timer);
+// Process-level cache keyed by sessionId so a 515 restartRequired immediately after QR/phone pairing
+// NEVER loses freshly paired credentials even if a cloud write is still settling!
+const sessionMemoryCaches = new Map();
+
+function getSessionCache(sessionId) {
+  let cache = sessionMemoryCaches.get(sessionId);
+  if (!cache) {
+    cache = new Map();
+    sessionMemoryCaches.set(sessionId, cache);
   }
+  return cache;
+}
+
+async function cloudFetchJson(baseUrl, token, path, options = {}) {
+  const maxAttempts = options.retries ?? 2;
+  let lastErr;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), options.timeoutMs || 15000);
+    try {
+      const res = await fetch(`${baseUrl}${path}`, {
+        method: options.method || 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        signal: controller.signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data?.error || `Cloud API returned HTTP ${res.status}`);
+        err.statusCode = res.status;
+        if (res.status >= 500 && attempt < maxAttempts) {
+          lastErr = err;
+          await new Promise((r) => setTimeout(r, 400 * attempt));
+          continue;
+        }
+        throw err;
+      }
+      return data;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxAttempts && (!err.statusCode || err.statusCode >= 500)) {
+        await new Promise((r) => setTimeout(r, 400 * attempt));
+        continue;
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr;
 }
 
 /**
  * Loads strictly tenant-isolated Baileys auth state over HTTPS (/api/mobile/auth-state).
- * Uses an in-memory cache for fast signal key lookups while persisting all updates to Vercel -> Supabase.
+ * Uses a persistent per-session memory cache so 515 pairing restarts never lose newly paired creds.
  */
 export async function loadCloudAuthState(sessionId, baseUrl, token) {
-  const cache = new Map();
+  const cache = getSessionCache(sessionId);
 
   const readSingle = async (id) => {
-    if (cache.has(id)) return cache.get(id);
+    if (cache.has(id) && cache.get(id) != null) return cache.get(id);
     const res = await cloudFetchJson(
       baseUrl,
       token,
       `/api/mobile/auth-state?id=${encodeURIComponent(id)}`
     );
     const val = res?.data ? JSON.parse(res.data, BufferJSON.reviver) : null;
-    cache.set(id, val);
+    if (val != null) cache.set(id, val);
     return val;
   };
 

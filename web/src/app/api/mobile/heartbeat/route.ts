@@ -29,6 +29,8 @@ export async function POST(req: NextRequest) {
         status?: string;
         connected?: boolean;
         qrDataUrl?: string | null;
+        pairingCode?: string | null;
+        pairingPhone?: string | null;
         user?: Record<string, unknown> | null;
         lastError?: string | null;
         queueLength?: number;
@@ -131,13 +133,15 @@ export async function POST(req: NextRequest) {
       if (snap) {
         await pool.query(
           `INSERT INTO wa_worker_state (
-             id, status, connected, qr_data_url, user_json, storage_mode, last_error, queue_length, heartbeat_at
+             id, status, connected, qr_data_url, pairing_code, pairing_phone, user_json, storage_mode, last_error, queue_length, heartbeat_at
            )
-           VALUES ($1, $2, $3, $4, $5, 'mobile-cloud', $6, $7, NOW())
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'mobile-cloud', $8, $9, NOW())
            ON CONFLICT (id) DO UPDATE SET
              status = EXCLUDED.status,
              connected = EXCLUDED.connected,
              qr_data_url = EXCLUDED.qr_data_url,
+             pairing_code = EXCLUDED.pairing_code,
+             pairing_phone = EXCLUDED.pairing_phone,
              user_json = EXCLUDED.user_json,
              storage_mode = 'mobile-cloud',
              last_error = EXCLUDED.last_error,
@@ -148,6 +152,8 @@ export async function POST(req: NextRequest) {
             String(snap.status || 'INITIALIZING'),
             Boolean(snap.connected),
             snap.qrDataUrl || null,
+            snap.connected ? null : (snap.pairingCode || null),
+            snap.connected ? null : (snap.pairingPhone || null),
             snap.user ? JSON.stringify(snap.user) : null,
             snap.lastError || null,
             Number(snap.queueLength || 0),

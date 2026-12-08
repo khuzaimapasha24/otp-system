@@ -1,10 +1,10 @@
 {
-  "workerVersion": "1.0.0-9056267d",
-  "workerSha256": "9056267dc39692c015127a0355fc62c08c543af92bea0cb23eb7f6fb17733b75",
+  "workerVersion": "1.0.0-76d3be71",
+  "workerSha256": "76d3be71fe40e91d9d98893259837fb0ccc6881481d355bb8c90f59e1f4e2804",
   "workerPath": "/updates/worker.cjs",
   "apkVersionCode": 12,
   "apkVersionName": "2.0.3",
   "apkUrl": "/updates/otp-worker-v2.0.3.apk",
   "releaseNotes": "Link WhatsApp with Phone Number Instead (8-character pairing code) on both Web Portal & Mobile App!",
-  "updatedAt": "2026-12-08T05:31:41.812Z"
+  "updatedAt": "2026-12-08T05:57:02.240Z"
 }

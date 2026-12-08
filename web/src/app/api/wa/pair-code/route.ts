@@ -5,6 +5,7 @@ import { getUserById } from '@/lib/users';
 import { callWorker } from '@/lib/workerClient';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   const user = await getCurrentUser();
@@ -40,7 +41,7 @@ export async function POST(req: NextRequest) {
   }>('/pair-code', {
     method: 'POST',
     body: { sessionId: targetSessionId, phone: rawPhone },
-    timeoutMs: 30000,
+    timeoutMs: 50000,
   });
 
   await addActivityLog({

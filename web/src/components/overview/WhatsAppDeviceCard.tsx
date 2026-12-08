@@ -39,8 +39,19 @@ export function WhatsAppDeviceCard() {
       setPairFormattedCode(null);
       setPairPhoneIssued(null);
       setPairMode('qr');
+    } else if (wa?.pairingCode) {
+      const clean = String(wa.pairingCode).replace(/[^A-Z0-9]/gi, '').toUpperCase();
+      const formatted = clean.length === 8 ? `${clean.slice(0, 4)}-${clean.slice(4)}` : wa.pairingCode;
+      setPairCode((prev) => {
+        if (prev !== clean) {
+          setPairMode('phone');
+        }
+        return clean;
+      });
+      setPairFormattedCode(formatted);
+      if (wa.pairingPhone) setPairPhoneIssued(String(wa.pairingPhone));
     }
-  }, [wa?.connected]);
+  }, [wa?.connected, wa?.pairingCode, wa?.pairingPhone]);
 
   async function handleRequestPairingCode(e?: React.FormEvent) {
     if (e) e.preventDefault();
@@ -220,7 +231,7 @@ export function WhatsAppDeviceCard() {
             </div>
           )}
         </div>
-      ) : wa?.status === 'WAITING_QR' && wa.qrDataUrl ? (
+      ) : (wa?.status === 'WAITING_QR' && wa.qrDataUrl) || (wa?.status !== 'WORKER_OFFLINE' && (pairMode === 'phone' || Boolean(wa?.pairingCode))) ? (
         <div className="space-y-4">
           {/* Mode Switcher: Scan QR Code vs Link with Phone Number */}
           <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1 dark:border-slate-800 dark:bg-slate-800/70">
@@ -254,7 +265,7 @@ export function WhatsAppDeviceCard() {
             </button>
           </div>
 
-          {pairMode === 'qr' ? (
+          {pairMode === 'qr' && wa?.qrDataUrl ? (
             <>
               <div className="flex justify-center rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -399,14 +410,28 @@ export function WhatsAppDeviceCard() {
               {wa.lastError}
             </p>
           )}
-          <button
-            type="button"
-            onClick={handleReconnect}
-            disabled={waActionLoading}
-            className="mt-4 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-          >
-            {waActionLoading ? 'Reconnecting...' : 'Retry Connection'}
-          </button>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={handleReconnect}
+              disabled={waActionLoading}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              {waActionLoading ? 'Reconnecting...' : 'Retry Connection'}
+            </button>
+            {wa?.status !== 'WORKER_OFFLINE' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPairMode('phone');
+                  setNotice(null);
+                }}
+                className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-700/70 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+              >
+                Link with Phone Number
+              </button>
+            )}
+          </div>
         </div>
       )}
     </section>

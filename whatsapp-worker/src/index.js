@@ -399,3 +399,11 @@ async function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
+// Prevent transient Baileys / WebSocket / fetch rejections from terminating Node 24 on Android!
+process.on('unhandledRejection', (reason) => {
+  console.error('[SERVER] Caught unhandledRejection (process kept alive):', reason instanceof Error ? reason.message : reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[SERVER] Caught uncaughtException (process kept alive):', err?.message || err);
+});

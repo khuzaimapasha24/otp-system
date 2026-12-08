@@ -108,12 +108,16 @@ async function ensureSchema(pool: Pool): Promise<void> {
       status TEXT NOT NULL DEFAULT 'INITIALIZING',
       connected BOOLEAN NOT NULL DEFAULT FALSE,
       qr_data_url TEXT,
+      pairing_code TEXT,
+      pairing_phone TEXT,
       user_json JSONB,
       storage_mode TEXT,
       last_error TEXT,
       queue_length INT NOT NULL DEFAULT 0,
       heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE wa_worker_state ADD COLUMN IF NOT EXISTS pairing_code TEXT;
+    ALTER TABLE wa_worker_state ADD COLUMN IF NOT EXISTS pairing_phone TEXT;
 
     CREATE TABLE IF NOT EXISTS wa_worker_lease (
       lease_key TEXT PRIMARY KEY,

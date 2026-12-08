@@ -54,6 +54,8 @@ async function getBridgeSessionState(
        status,
        connected,
        qr_data_url,
+       pairing_code,
+       pairing_phone,
        user_json,
        storage_mode,
        last_error,
@@ -67,11 +69,14 @@ async function getBridgeSessionState(
 
   if (!rows[0]) return null;
   const row = rows[0];
+  const isConnected = Boolean(row.connected);
   return {
     sessionId: String(row.id),
     status: String(row.status || 'DISCONNECTED'),
-    connected: Boolean(row.connected),
+    connected: isConnected,
     qrDataUrl: row.status === 'WAITING_QR' ? (row.qr_data_url || null) : null,
+    pairingCode: !isConnected && row.pairing_code ? String(row.pairing_code) : null,
+    pairingPhone: !isConnected && row.pairing_phone ? String(row.pairing_phone) : null,
     user: row.user_json || null,
     storageMode: row.storage_mode || 'neon-postgres',
     lastError: row.last_error || null,

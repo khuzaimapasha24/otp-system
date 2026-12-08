@@ -15,6 +15,24 @@ import {
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
 
+// Cache Baileys WA Web version for 6 hours so reconnects & pairing don't block on GitHub HTTP calls
+let cachedWaVersion = null;
+let cachedWaVersionAt = 0;
+
+async function getCachedWaVersion() {
+  if (cachedWaVersion && Date.now() - cachedWaVersionAt < 6 * 60 * 60 * 1000) {
+    return cachedWaVersion;
+  }
+  try {
+    const latest = await fetchLatestBaileysVersion();
+    cachedWaVersion = latest.version;
+    cachedWaVersionAt = Date.now();
+    return cachedWaVersion;
+  } catch {
+    return cachedWaVersion || [2, 3000, 1027934701];
+  }
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -38,7 +56,10 @@ class WhatsAppSession {
     this.qr = null;
     this.qrDataUrl = null;
     this.pairingCode = null;
+    this.pairingPhone = null;
     this.pairingRequestedOnSock = false;
+    this.saveCredsFn = null;
+    this.credsSaveChain = Promise.resolve();
     this.user = null;
     this.storageMode = 'unknown';
     this.lastError = null;
@@ -72,12 +93,33 @@ class WhatsAppSession {
       status: isActuallyConnected ? 'CONNECTED' : this.status === 'CONNECTED' ? 'DISCONNECTED' : this.status,
       connected: isActuallyConnected,
       qrDataUrl: this.status === 'WAITING_QR' ? this.qrDataUrl : null,
+      pairingCode: !isActuallyConnected ? this.pairingCode : null,
+      pairingPhone: !isActuallyConnected ? this.pairingPhone : null,
       user: isActuallyConnected ? this.user : null,
       storageMode: this.storageMode,
       lastError: this.lastError,
       queueLength: this.sendQueue.length,
       timestamp: new Date().toISOString(),
     };
+  }
+
+  queueCredsSave(saveFn = this.saveCredsFn) {
+    if (!saveFn) return this.credsSaveChain;
+    this.credsSaveChain = this.credsSaveChain
+      .then(() => saveFn())
+      .catch((err) => {
+        this.lastError = `Failed to persist credentials: ${err.message}`;
+        console.error(`[WA:${this.sessionId}] Failed saving credentials:`, err.message);
+      });
+    return this.credsSaveChain;
+  }
+
+  async flushCredsSave() {
+    if (this.saveCredsFn) {
+      await this.queueCredsSave(this.saveCredsFn);
+    } else {
+      await this.credsSaveChain;
+    }
   }
 
   cleanupSocket(targetSock = this.sock) {
@@ -120,16 +162,11 @@ class WhatsAppSession {
       this.lastError = null;
 
       const { state, saveCreds, clearState, storageMode } = await loadAuthState(this.sessionId);
+      this.saveCredsFn = saveCreds;
       this.clearAuthState = clearState;
       this.storageMode = storageMode;
 
-      let version;
-      try {
-        const latest = await fetchLatestBaileysVersion();
-        version = latest.version;
-      } catch {
-        version = [2, 3000, 1015901307];
-      }
+      const version = await getCachedWaVersion();
 
       const sock = makeWASocket({
         version,
@@ -149,14 +186,9 @@ class WhatsAppSession {
       this.sock = sock;
       this.pairingRequestedOnSock = false;
 
-      sock.ev.on('creds.update', async () => {
-        if (this.sock !== sock) return;
-        try {
-          await saveCreds();
-        } catch (err) {
-          this.lastError = `Failed to persist credentials: ${err.message}`;
-          console.error(`[WA:${this.sessionId}] Failed saving credentials:`, err);
-        }
+      sock.ev.on('creds.update', () => {
+        // Always persist credentials sequentially even if a 515 restartRequired fires milliseconds later!
+        this.queueCredsSave(saveCreds);
       });
 
       sock.ev.on('connection.update', async (update) => {
@@ -189,6 +221,7 @@ class WhatsAppSession {
           this.qr = null;
           this.qrDataUrl = null;
           this.pairingCode = null;
+          this.pairingPhone = null;
           this.pairingRequestedOnSock = false;
           this.lastError = null;
           this.reconnectAttempt = 0;
@@ -212,20 +245,28 @@ class WhatsAppSession {
           const statusCode = lastDisconnect?.error?.output?.statusCode;
           const reason = lastDisconnect?.error?.message || `Code ${statusCode ?? 'unknown'}`;
 
-          this.cleanupSocket(sock);
-          this.qr = null;
-          this.qrDataUrl = null;
-          this.user = null;
-
+          // CRITICAL: Flush any in-flight creds.update write BEFORE cleaning up or restarting socket!
           if (statusCode === DisconnectReason.restartRequired) {
-            console.log(`[WA:${this.sessionId}] Pairing complete; restarting socket...`);
+            console.log(`[WA:${this.sessionId}] Pairing complete (515); flushing creds before reconnect...`);
+            await this.flushCredsSave();
+            this.cleanupSocket(sock);
+            this.qr = null;
+            this.qrDataUrl = null;
+            this.pairingCode = null;
+            this.pairingPhone = null;
+            this.user = null;
             this.status = 'INITIALIZING';
             this.lastError = null;
             this.reconnectAttempt = 0;
             this.emitState();
-            this.scheduleReconnect(600);
+            this.scheduleReconnect(1200);
             return;
           }
+
+          this.cleanupSocket(sock);
+          this.qr = null;
+          this.qrDataUrl = null;
+          this.user = null;
 
           console.warn(`[WA:${this.sessionId}] Connection closed: ${reason}`);
           this.status = 'DISCONNECTED';
@@ -296,6 +337,7 @@ class WhatsAppSession {
       this.qr = null;
       this.qrDataUrl = null;
       this.pairingCode = null;
+      this.pairingPhone = null;
       this.pairingRequestedOnSock = false;
       this.user = null;
       this.lastError = null;
@@ -311,6 +353,7 @@ class WhatsAppSession {
     }
     this.cleanupSocket(this.sock);
     this.pairingCode = null;
+    this.pairingPhone = null;
     this.pairingRequestedOnSock = false;
     this.reconnectAttempt = 0;
     await this.start();
@@ -332,8 +375,8 @@ class WhatsAppSession {
       );
     }
 
-    // If a pairing code was already requested on this socket (mutating unregistered creds.me),
-    // or if the socket is not currently waiting for pairing, spin up a clean unregistered socket first.
+    // Only restart socket if we don't already have a fresh WAITING_QR socket,
+    // or if a previous pairing code already mutated creds.me on this socket.
     const needsFreshSocket =
       !this.sock ||
       this.pairingRequestedOnSock ||
@@ -349,6 +392,7 @@ class WhatsAppSession {
         await this.clearAuthState().catch(() => {});
       }
       this.pairingCode = null;
+      this.pairingPhone = null;
       this.pairingRequestedOnSock = false;
       this.reconnectAttempt = 0;
       await this.start();
@@ -356,7 +400,7 @@ class WhatsAppSession {
       await this.start();
     }
 
-    // Wait up to 15s for the WebSocket handshake to reach WAITING_QR (ensuring noise handshake is ready)
+    // Wait up to 15s for the WebSocket handshake to reach WAITING_QR (instant if already WAITING_QR!)
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
       if (this.status === 'CONNECTED') {
@@ -365,7 +409,7 @@ class WhatsAppSession {
       if (this.sock && this.status === 'WAITING_QR') {
         break;
       }
-      await sleep(300);
+      await sleep(250);
     }
 
     if (!this.sock || this.sock.authState?.creds?.registered) {
@@ -374,9 +418,6 @@ class WhatsAppSession {
         { statusCode: 503 }
       );
     }
-
-    // Small settle delay after QR emission so companion_hello IQ succeeds reliably
-    await sleep(400);
 
     try {
       this.pairingRequestedOnSock = true;
@@ -387,7 +428,10 @@ class WhatsAppSession {
           ? `${cleanCode.slice(0, 4)}-${cleanCode.slice(4)}`
           : rawCode;
       this.pairingCode = cleanCode;
+      this.pairingPhone = phone;
       console.log(`[WA:${this.sessionId}] Pairing code issued for +${phone}`);
+      // Sync pairingCode immediately to Web Portal via wa_worker_state!
+      this.emitState();
       return {
         code: cleanCode,
         formattedCode,

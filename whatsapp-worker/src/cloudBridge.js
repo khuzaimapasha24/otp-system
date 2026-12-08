@@ -97,7 +97,7 @@ export class CloudMobileBridge {
       this.heartbeat();
     }, 10000);
 
-    const pollIntervalMs = Math.max(1000, Number(process.env.CLOUD_POLL_INTERVAL_MS || 2500));
+    const pollIntervalMs = Math.max(1000, Number(process.env.CLOUD_POLL_INTERVAL_MS || 1500));
     this.pollTimer = setInterval(() => {
       this.pollJobs();
     }, pollIntervalMs);
@@ -131,6 +131,8 @@ export class CloudMobileBridge {
                 status: snap.status,
                 connected: snap.connected,
                 qrDataUrl: snap.qrDataUrl || null,
+                pairingCode: snap.pairingCode || null,
+                pairingPhone: snap.pairingPhone || null,
                 user: snap.user || null,
                 lastError: snap.lastError || null,
                 queueLength: snap.queueLength || 0,
