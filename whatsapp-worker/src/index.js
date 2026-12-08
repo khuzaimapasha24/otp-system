@@ -319,6 +319,33 @@ app.post('/reconnect', requireWorkerSecret, async (req, res) => {
   }
 });
 
+// Link with phone number instead (8-character WhatsApp pairing code)
+// Accessible via loopback (Android App UI) or protected by WORKER_SECRET
+app.post('/pair-code', async (req, res) => {
+  const ip = req.socket?.remoteAddress || '';
+  const isLoopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+  const handler = async () => {
+    const fallbackSession = IS_CLOUD_MOBILE_MODE && cloudBridge?.userId ? cloudBridge.userId : 'default';
+    const sessionId = String(req.body?.sessionId || req.query.sessionId || fallbackSession);
+    const phone = String(req.body?.phone || '').trim();
+    if (!phone) {
+      return res.status(400).json({ ok: false, error: 'Phone number is required.' });
+    }
+    try {
+      const result = await waPool.requestPairingCode(sessionId, phone);
+      return res.json({ ok: true, ...result });
+    } catch (err) {
+      const statusCode = Number(err?.statusCode) || 500;
+      return res.status(statusCode).json({
+        ok: false,
+        error: err?.message || 'Failed to generate WhatsApp pairing code.',
+      });
+    }
+  };
+  if (isLoopback) return handler();
+  return requireWorkerSecret(req, res, handler);
+});
+
 const server = app.listen(PORT, '0.0.0.0', async () => {
   const nodeLabel = IS_CLOUD_MOBILE_MODE ? cloudBridge.nodeName : election.nodeName;
   console.log(`[SERVER] WhatsApp Worker listening on port ${PORT} (node=${nodeLabel}, mode=${IS_CLOUD_MOBILE_MODE ? 'cloud-saas' : 'direct-pg'})`);

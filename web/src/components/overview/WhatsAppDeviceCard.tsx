@@ -18,11 +18,79 @@ export function WhatsAppDeviceCard() {
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
 
+  // "Link with phone number instead" (8-character pairing code) state
+  const [pairMode, setPairMode] = useState<'qr' | 'phone'>('qr');
+  const [pairPhone, setPairPhone] = useState('');
+  const [pairLoading, setPairLoading] = useState(false);
+  const [pairCode, setPairCode] = useState<string | null>(null);
+  const [pairFormattedCode, setPairFormattedCode] = useState<string | null>(null);
+  const [pairPhoneIssued, setPairPhoneIssued] = useState<string | null>(null);
+  const [pairCopied, setPairCopied] = useState(false);
+
   const avatarSrc = wa?.user?.avatarDataUrl || wa?.user?.avatarUrl || null;
 
   useEffect(() => {
     setAvatarFailed(false);
   }, [avatarSrc]);
+
+  useEffect(() => {
+    if (wa?.connected) {
+      setPairCode(null);
+      setPairFormattedCode(null);
+      setPairPhoneIssued(null);
+      setPairMode('qr');
+    }
+  }, [wa?.connected]);
+
+  async function handleRequestPairingCode(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    const cleaned = pairPhone.trim();
+    if (!cleaned) {
+      setNotice({ type: 'error', text: 'Enter your WhatsApp phone number (e.g. +923001234567 or 03001234567).' });
+      return;
+    }
+    setPairLoading(true);
+    setNotice(null);
+    setPairCopied(false);
+    try {
+      const res = await fetch('/api/wa/pair-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: cleaned }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.code) {
+        setNotice({
+          type: 'error',
+          text: data.error || 'Could not generate pairing code. Please retry.',
+        });
+        return;
+      }
+      setPairCode(String(data.code));
+      setPairFormattedCode(String(data.formattedCode || data.code));
+      setPairPhoneIssued(String(data.phone || cleaned));
+      setNotice({
+        type: 'success',
+        text: '8-character code ready! Enter it in WhatsApp → Linked Devices → Link with phone number instead.',
+      });
+    } catch {
+      setNotice({ type: 'error', text: 'Network error while requesting pairing code.' });
+    } finally {
+      setPairLoading(false);
+    }
+  }
+
+  async function handleCopyPairCode() {
+    const value = pairCode || pairFormattedCode;
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setPairCopied(true);
+      setTimeout(() => setPairCopied(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  }
 
   async function handleDisconnect() {
     setConfirmDisconnect(false);
@@ -154,32 +222,169 @@ export function WhatsAppDeviceCard() {
         </div>
       ) : wa?.status === 'WAITING_QR' && wa.qrDataUrl ? (
         <div className="space-y-4">
-          <div className="flex justify-center rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={wa.qrDataUrl}
-              alt="WhatsApp pairing QR code"
-              className="h-56 w-56 rounded-xl bg-white p-2 shadow-sm"
-            />
+          {/* Mode Switcher: Scan QR Code vs Link with Phone Number */}
+          <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1 dark:border-slate-800 dark:bg-slate-800/70">
+            <button
+              type="button"
+              onClick={() => {
+                setPairMode('qr');
+                setNotice(null);
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                pairMode === 'qr'
+                  ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-emerald-400'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              Scan QR Code
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPairMode('phone');
+                setNotice(null);
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                pairMode === 'phone'
+                  ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-emerald-400'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              Phone Number Code
+            </button>
           </div>
-          <ol className="space-y-1.5 rounded-xl bg-slate-50 p-4 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
-            <li className="flex gap-2">
-              <span className="font-semibold text-emerald-700 dark:text-emerald-400">1.</span>
-              <span>
-                Open <strong>WhatsApp</strong> on your phone.
-              </span>
-            </li>
-            <li className="flex gap-2">
-              <span className="font-semibold text-emerald-700 dark:text-emerald-400">2.</span>
-              <span>
-                Go to <strong>Linked Devices → Link a Device</strong>.
-              </span>
-            </li>
-            <li className="flex gap-2">
-              <span className="font-semibold text-emerald-700 dark:text-emerald-400">3.</span>
-              <span>Scan this code. It refreshes automatically.</span>
-            </li>
-          </ol>
+
+          {pairMode === 'qr' ? (
+            <>
+              <div className="flex justify-center rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={wa.qrDataUrl}
+                  alt="WhatsApp pairing QR code"
+                  className="h-56 w-56 rounded-xl bg-white p-2 shadow-sm"
+                />
+              </div>
+              <ol className="space-y-1.5 rounded-xl bg-slate-50 p-4 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+                <li className="flex gap-2">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">1.</span>
+                  <span>
+                    Open <strong>WhatsApp</strong> on your phone.
+                  </span>
+                </li>
+                <li className="flex gap-2">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">2.</span>
+                  <span>
+                    Go to <strong>Linked Devices → Link a Device</strong>.
+                  </span>
+                </li>
+                <li className="flex gap-2">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">3.</span>
+                  <span>Scan this code. It refreshes automatically.</span>
+                </li>
+              </ol>
+              <button
+                type="button"
+                onClick={() => {
+                  setPairMode('phone');
+                  setNotice(null);
+                }}
+                className="w-full rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-4 py-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100/80 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-400 dark:hover:bg-emerald-900/50"
+              >
+                Link with phone number instead →
+              </button>
+            </>
+          ) : (
+            <div className="space-y-4">
+              <form onSubmit={handleRequestPairingCode} className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Your WhatsApp Phone Number
+                  </label>
+                  <input
+                    type="tel"
+                    value={pairPhone}
+                    onChange={(e) => setPairPhone(e.target.value)}
+                    placeholder="e.g. +92 300 1234567 or 03001234567"
+                    disabled={pairLoading}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    Include country code (Pakistani 03XX numbers auto-convert to 92).
+                  </p>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={pairLoading}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {pairLoading ? (
+                    <>
+                      <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                      Generating 8-character code...
+                    </>
+                  ) : pairCode ? (
+                    'Generate New Pairing Code'
+                  ) : (
+                    'Get Pairing Code'
+                  )}
+                </button>
+              </form>
+
+              {pairFormattedCode && (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-center dark:border-emerald-800/70 dark:bg-emerald-950/40">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                    Enter Code on WhatsApp{pairPhoneIssued ? ` (+${pairPhoneIssued})` : ''}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+                    {pairFormattedCode.split('').map((ch, idx) =>
+                      ch === '-' ? (
+                        <span
+                          key={idx}
+                          className="px-1 text-lg font-bold text-emerald-600 dark:text-emerald-400"
+                        >
+                          –
+                        </span>
+                      ) : (
+                        <span
+                          key={idx}
+                          className="flex h-10 w-8 items-center justify-center rounded-lg border border-emerald-300 bg-white font-mono text-lg font-bold text-slate-900 shadow-sm dark:border-emerald-700/80 dark:bg-slate-900 dark:text-emerald-300"
+                        >
+                          {ch}
+                        </span>
+                      )
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyPairCode}
+                    className="mt-3.5 inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:border-emerald-700 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-slate-800"
+                  >
+                    {pairCopied ? '✓ Copied to Clipboard!' : 'Copy 8-Character Code'}
+                  </button>
+                </div>
+              )}
+
+              <ol className="space-y-1.5 rounded-xl bg-slate-50 p-4 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+                <li className="flex gap-2">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">1.</span>
+                  <span>
+                    Open <strong>WhatsApp</strong> on your phone and tap <strong>Linked Devices</strong>.
+                  </span>
+                </li>
+                <li className="flex gap-2">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">2.</span>
+                  <span>
+                    Tap <strong>Link a Device</strong> → <strong>Link with phone number instead</strong>.
+                  </span>
+                </li>
+                <li className="flex gap-2">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">3.</span>
+                  <span>Type the 8-character code shown above to connect instantly.</span>
+                </li>
+              </ol>
+            </div>
+          )}
         </div>
       ) : (
         <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50 px-6 py-10 text-center dark:border-slate-800 dark:bg-slate-800/50">

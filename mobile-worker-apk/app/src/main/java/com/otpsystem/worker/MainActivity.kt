@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.AlarmManager
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
@@ -104,8 +105,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvOnlineNodes: TextView
     private lateinit var btnToggleWorker: Button
     private lateinit var cardQrPairing: LinearLayout
+    private lateinit var tabPairPhone: TextView
+    private lateinit var tabPairQr: TextView
+    private lateinit var panelPairPhone: LinearLayout
+    private lateinit var panelPairQr: LinearLayout
+    private lateinit var etPairPhone: EditText
+    private lateinit var btnGetPairCode: Button
+    private lateinit var tvPairError: TextView
+    private lateinit var boxPairCodeResult: LinearLayout
+    private lateinit var tvPairCodeValue: TextView
+    private lateinit var btnCopyPairCode: Button
     private lateinit var ivQrCode: ImageView
     private lateinit var btnOpenPortalQr: Button
+    private var lastRawPairCode: String = ""
     private lateinit var tvHomeHealthSummary: TextView
     private lateinit var btnHomeOpenLogs: Button
     private lateinit var btnHomeOpenSettings: Button
@@ -301,6 +313,16 @@ class MainActivity : AppCompatActivity() {
         tvOnlineNodes = findViewById(R.id.tvOnlineNodes)
         btnToggleWorker = findViewById(R.id.btnToggleWorker)
         cardQrPairing = findViewById(R.id.cardQrPairing)
+        tabPairPhone = findViewById(R.id.tabPairPhone)
+        tabPairQr = findViewById(R.id.tabPairQr)
+        panelPairPhone = findViewById(R.id.panelPairPhone)
+        panelPairQr = findViewById(R.id.panelPairQr)
+        etPairPhone = findViewById(R.id.etPairPhone)
+        btnGetPairCode = findViewById(R.id.btnGetPairCode)
+        tvPairError = findViewById(R.id.tvPairError)
+        boxPairCodeResult = findViewById(R.id.boxPairCodeResult)
+        tvPairCodeValue = findViewById(R.id.tvPairCodeValue)
+        btnCopyPairCode = findViewById(R.id.btnCopyPairCode)
         ivQrCode = findViewById(R.id.ivQrCode)
         btnOpenPortalQr = findViewById(R.id.btnOpenPortalQr)
         tvHomeHealthSummary = findViewById(R.id.tvHomeHealthSummary)
@@ -663,6 +685,17 @@ class MainActivity : AppCompatActivity() {
         btnOpenPortalSignup.setOnClickListener { openPortal() }
         btnOpenPortalQr.setOnClickListener { openPortal() }
         btnSignOut.setOnClickListener { performSignOut() }
+
+        tabPairPhone.setOnClickListener { setPairTabMode(phoneMode = true) }
+        tabPairQr.setOnClickListener { setPairTabMode(phoneMode = false) }
+        btnGetPairCode.setOnClickListener { requestLocalPairingCode() }
+        btnCopyPairCode.setOnClickListener {
+            if (lastRawPairCode.isNotBlank()) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("WhatsApp Pairing Code", lastRawPairCode))
+                Toast.makeText(this, "Copied $lastRawPairCode — paste in WhatsApp!", Toast.LENGTH_LONG).show()
+            }
+        }
 
         tabHome.setOnClickListener { switchTab(0) }
         tabLogs.setOnClickListener { switchTab(1) }
@@ -1429,9 +1462,83 @@ class MainActivity : AppCompatActivity() {
         btnToggleWorker.setTextColor(Color.parseColor("#FFFFFF"))
     }
 
+    private fun setPairTabMode(phoneMode: Boolean) {
+        panelPairPhone.visibility = if (phoneMode) View.VISIBLE else View.GONE
+        panelPairQr.visibility = if (phoneMode) View.GONE else View.VISIBLE
+        if (phoneMode) {
+            tabPairPhone.setBackgroundResource(R.drawable.bg_chip_active)
+            tabPairPhone.setTextColor(Color.parseColor("#022C22"))
+            tabPairQr.setBackgroundResource(R.drawable.bg_chip_idle)
+            tabPairQr.setTextColor(Color.parseColor("#CBD5E1"))
+        } else {
+            tabPairQr.setBackgroundResource(R.drawable.bg_chip_active)
+            tabPairQr.setTextColor(Color.parseColor("#022C22"))
+            tabPairPhone.setBackgroundResource(R.drawable.bg_chip_idle)
+            tabPairPhone.setTextColor(Color.parseColor("#CBD5E1"))
+        }
+    }
+
+    private fun requestLocalPairingCode() {
+        val phone = etPairPhone.text?.toString()?.trim().orEmpty()
+        if (phone.length < 10) {
+            tvPairError.text = "Enter your WhatsApp number (e.g. +923001234567 or 03001234567)."
+            tvPairError.visibility = View.VISIBLE
+            return
+        }
+        tvPairError.visibility = View.GONE
+        btnGetPairCode.isEnabled = false
+        btnGetPairCode.text = "Generating code..."
+
+        uiScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                var conn: HttpURLConnection? = null
+                try {
+                    val payload = JSONObject().apply { put("phone", phone) }
+                    conn = (URL("http://127.0.0.1:4000/pair-code").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                        connectTimeout = 5000
+                        readTimeout = 25000
+                    }
+                    conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    val json = try { JSONObject(body) } catch (_: Exception) { JSONObject() }
+                    Triple(code in 200..299 && json.optBoolean("ok", false), json, body)
+                } catch (e: Exception) {
+                    Triple(false, JSONObject().put("error", e.message ?: "Worker not ready."), "")
+                } finally {
+                    conn?.disconnect()
+                }
+            }
+
+            btnGetPairCode.isEnabled = true
+            btnGetPairCode.text = "Generate New Code"
+
+            val (ok, json, _) = result
+            if (ok) {
+                val raw = json.optString("code", "").trim()
+                val formatted = json.optString("formattedCode", raw).trim()
+                lastRawPairCode = raw.ifBlank { formatted.replace("-", "") }
+                tvPairCodeValue.text = formatted.ifBlank { raw }
+                boxPairCodeResult.visibility = View.VISIBLE
+                tvPairError.visibility = View.GONE
+                Toast.makeText(this@MainActivity, "8-character code ready! Tap Copy Code.", Toast.LENGTH_SHORT).show()
+            } else {
+                tvPairError.text = json.optString("error", "Could not generate pairing code. Try again.")
+                tvPairError.visibility = View.VISIBLE
+            }
+        }
+    }
+
     private fun updateQrPairingCard(qrDataUrl: String?) {
         if (qrDataUrl.isNullOrBlank()) {
             lastQrDataUrl = null
+            lastRawPairCode = ""
+            boxPairCodeResult.visibility = View.GONE
+            tvPairError.visibility = View.GONE
             cardQrPairing.visibility = View.GONE
             return
         }

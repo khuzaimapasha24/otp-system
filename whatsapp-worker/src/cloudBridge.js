@@ -216,6 +216,9 @@ export class CloudMobileBridge {
       } else if (job.type === 'RECONNECT') {
         await waPool.reconnect(sessionId);
         result = { ok: true, message: 'Reconnecting WhatsApp session...' };
+      } else if (job.type === 'PAIR_CODE') {
+        const pairRes = await waPool.requestPairingCode(sessionId, payload.phone);
+        result = { ok: true, ...pairRes };
       } else if (job.type === 'STATUS') {
         result = waPool.getStatus(sessionId);
       } else {

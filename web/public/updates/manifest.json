@@ -1,10 +1,10 @@
 {
-  "workerVersion": "1.0.0-bd2c13f0",
-  "workerSha256": "bd2c13f040a2596eada19e16446366b5c2625211823e681224b8284311e7122d",
+  "workerVersion": "1.0.0-9056267d",
+  "workerSha256": "9056267dc39692c015127a0355fc62c08c543af92bea0cb23eb7f6fb17733b75",
   "workerPath": "/updates/worker.cjs",
-  "apkVersionCode": 11,
-  "apkVersionName": "2.0.2",
-  "apkUrl": "/updates/otp-worker-v2.0.2.apk",
-  "releaseNotes": "Sign in with Email OR Phone Number on both Web & App + Show/Hide Password toggle on Mobile Login screen.",
-  "updatedAt": "2026-12-07T13:56:52.622Z"
+  "apkVersionCode": 12,
+  "apkVersionName": "2.0.3",
+  "apkUrl": "/updates/otp-worker-v2.0.3.apk",
+  "releaseNotes": "Link WhatsApp with Phone Number Instead (8-character pairing code) on both Web Portal & Mobile App!",
+  "updatedAt": "2026-12-08T05:31:41.812Z"
 }

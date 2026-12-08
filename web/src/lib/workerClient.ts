@@ -166,11 +166,12 @@ async function callViaNeonBridge<T>(
     // New session: fall through to enqueue a STATUS job so the worker starts this user's session
   }
 
-  const jobTypeMap: Record<string, 'SEND' | 'LOGOUT' | 'RECONNECT' | 'STATUS'> = {
+  const jobTypeMap: Record<string, 'SEND' | 'LOGOUT' | 'RECONNECT' | 'STATUS' | 'PAIR_CODE'> = {
     '/send': 'SEND',
     '/logout': 'LOGOUT',
     '/reconnect': 'RECONNECT',
     '/status': 'STATUS',
+    '/pair-code': 'PAIR_CODE',
   };
 
   const jobType = jobTypeMap[basePath];

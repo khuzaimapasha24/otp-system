@@ -495,7 +495,7 @@
                         android:textSize="14sp"
                         android:textStyle="bold" />
 
-                    <!-- QR Pairing Prompt (Visible when WhatsApp needs QR pairing) -->
+                    <!-- Pairing Prompt (QR Code OR 8-Character Phone Number Pairing Code) -->
                     <LinearLayout
                         android:id="@+id/cardQrPairing"
                         android:layout_width="match_parent"
@@ -515,23 +515,171 @@
                             android:textSize="13sp"
                             android:textStyle="bold" />
 
-                        <TextView
+                        <!-- Mode Switcher: Phone Number Code vs QR Code -->
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:gravity="center"
-                            android:text="Scan this QR code from WhatsApp → Linked Devices (or open Web Portal on another screen)."
-                            android:textColor="#94A3B8"
-                            android:textSize="11sp" />
-
-                        <ImageView
-                            android:id="@+id/ivQrCode"
-                            android:layout_width="200dp"
-                            android:layout_height="200dp"
                             android:layout_marginTop="10dp"
-                            android:background="#FFFFFF"
-                            android:contentDescription="WhatsApp Pairing QR Code"
-                            android:padding="6dp" />
+                            android:background="#0F172A"
+                            android:orientation="horizontal"
+                            android:padding="4dp">
+
+                            <TextView
+                                android:id="@+id/tabPairPhone"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip_active"
+                                android:gravity="center"
+                                android:paddingVertical="7dp"
+                                android:text="Phone Number Code"
+                                android:textColor="#022C22"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tabPairQr"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="4dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip_idle"
+                                android:gravity="center"
+                                android:paddingVertical="7dp"
+                                android:text="Scan QR Code"
+                                android:textColor="#CBD5E1"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <!-- Phone Number 8-Character Pairing Code Panel -->
+                        <LinearLayout
+                            android:id="@+id/panelPairPhone"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:gravity="center_horizontal"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center"
+                                android:text="Enter your WhatsApp number to get an 8-character code. Best for linking on this same phone!"
+                                android:textColor="#94A3B8"
+                                android:textSize="11sp" />
+
+                            <EditText
+                                android:id="@+id/etPairPhone"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:background="@drawable/bg_input"
+                                android:hint="e.g. +92 300 1234567 or 03001234567"
+                                android:inputType="phone"
+                                android:paddingHorizontal="12dp"
+                                android:paddingVertical="10dp"
+                                android:textColor="#F8FAFC"
+                                android:textColorHint="#64748B"
+                                android:textSize="13sp" />
+
+                            <Button
+                                android:id="@+id/btnGetPairCode"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:backgroundTint="#10B981"
+                                android:minHeight="42dp"
+                                android:text="Get 8-Character Code"
+                                android:textAllCaps="false"
+                                android:textColor="#022C22"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvPairError"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:gravity="center"
+                                android:textColor="#FB7185"
+                                android:textSize="11sp"
+                                android:visibility="gone" />
+
+                            <LinearLayout
+                                android:id="@+id/boxPairCodeResult"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:background="#064E3B"
+                                android:gravity="center_horizontal"
+                                android:orientation="vertical"
+                                android:padding="12dp"
+                                android:visibility="gone">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="ENTER IN WHATSAPP → LINK WITH PHONE NUMBER"
+                                    android:textColor="#6EE7B7"
+                                    android:textSize="9sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvPairCodeValue"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:fontFamily="monospace"
+                                    android:letterSpacing="0.18"
+                                    android:text="XXXX-XXXX"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="24sp"
+                                    android:textStyle="bold" />
+
+                                <Button
+                                    android:id="@+id/btnCopyPairCode"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="8dp"
+                                    android:backgroundTint="#10B981"
+                                    android:minHeight="36dp"
+                                    android:paddingHorizontal="18dp"
+                                    android:text="Copy Code"
+                                    android:textAllCaps="false"
+                                    android:textColor="#022C22"
+                                    android:textSize="11sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <!-- QR Code Panel -->
+                        <LinearLayout
+                            android:id="@+id/panelPairQr"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:gravity="center_horizontal"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center"
+                                android:text="Scan this QR code from WhatsApp → Linked Devices (or open Web Portal on another screen)."
+                                android:textColor="#94A3B8"
+                                android:textSize="11sp" />
+
+                            <ImageView
+                                android:id="@+id/ivQrCode"
+                                android:layout_width="200dp"
+                                android:layout_height="200dp"
+                                android:layout_marginTop="10dp"
+                                android:background="#FFFFFF"
+                                android:contentDescription="WhatsApp Pairing QR Code"
+                                android:padding="6dp" />
+                        </LinearLayout>
 
                         <Button
                             android:id="@+id/btnOpenPortalQr"

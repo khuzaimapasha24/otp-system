@@ -37,6 +37,8 @@ class WhatsAppSession {
     this.status = 'INITIALIZING'; // INITIALIZING | WAITING_QR | CONNECTED | DISCONNECTED
     this.qr = null;
     this.qrDataUrl = null;
+    this.pairingCode = null;
+    this.pairingRequestedOnSock = false;
     this.user = null;
     this.storageMode = 'unknown';
     this.lastError = null;
@@ -136,7 +138,7 @@ class WhatsAppSession {
           keys: makeCacheableSignalKeyStore(state.keys, logger),
         },
         logger,
-        browser: Browsers.ubuntu('OTP Service'),
+        browser: Browsers.ubuntu('Chrome'),
         syncFullHistory: false,
         markOnlineOnConnect: false,
         generateHighQualityLinkPreview: false,
@@ -145,6 +147,7 @@ class WhatsAppSession {
       });
 
       this.sock = sock;
+      this.pairingRequestedOnSock = false;
 
       sock.ev.on('creds.update', async () => {
         if (this.sock !== sock) return;
@@ -185,6 +188,8 @@ class WhatsAppSession {
           this.status = 'CONNECTED';
           this.qr = null;
           this.qrDataUrl = null;
+          this.pairingCode = null;
+          this.pairingRequestedOnSock = false;
           this.lastError = null;
           this.reconnectAttempt = 0;
 
@@ -290,6 +295,8 @@ class WhatsAppSession {
       this.status = 'INITIALIZING';
       this.qr = null;
       this.qrDataUrl = null;
+      this.pairingCode = null;
+      this.pairingRequestedOnSock = false;
       this.user = null;
       this.lastError = null;
       this.emitState();
@@ -303,8 +310,96 @@ class WhatsAppSession {
       this.reconnectTimer = null;
     }
     this.cleanupSocket(this.sock);
+    this.pairingCode = null;
+    this.pairingRequestedOnSock = false;
     this.reconnectAttempt = 0;
     await this.start();
+  }
+
+  async requestPairingCode(rawPhone) {
+    const phone = normalizePhone(rawPhone);
+    if (phone.length < 10 || phone.length > 15) {
+      throw Object.assign(
+        new Error('Enter a valid WhatsApp phone number with country code (e.g. +923001234567 or 03001234567).'),
+        { statusCode: 400 }
+      );
+    }
+
+    if (this.status === 'CONNECTED' && this.sock) {
+      throw Object.assign(
+        new Error('WhatsApp is already connected. Disconnect first to pair a different number.'),
+        { statusCode: 400 }
+      );
+    }
+
+    // If a pairing code was already requested on this socket (mutating unregistered creds.me),
+    // or if the socket is not currently waiting for pairing, spin up a clean unregistered socket first.
+    const needsFreshSocket =
+      !this.sock ||
+      this.pairingRequestedOnSock ||
+      (this.status !== 'WAITING_QR' && this.status !== 'INITIALIZING');
+
+    if (needsFreshSocket) {
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
+      this.cleanupSocket(this.sock);
+      if (this.clearAuthState && this.pairingRequestedOnSock) {
+        await this.clearAuthState().catch(() => {});
+      }
+      this.pairingCode = null;
+      this.pairingRequestedOnSock = false;
+      this.reconnectAttempt = 0;
+      await this.start();
+    } else if (!this.started) {
+      await this.start();
+    }
+
+    // Wait up to 15s for the WebSocket handshake to reach WAITING_QR (ensuring noise handshake is ready)
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      if (this.status === 'CONNECTED') {
+        throw Object.assign(new Error('WhatsApp is already connected.'), { statusCode: 400 });
+      }
+      if (this.sock && this.status === 'WAITING_QR') {
+        break;
+      }
+      await sleep(300);
+    }
+
+    if (!this.sock || this.sock.authState?.creds?.registered) {
+      throw Object.assign(
+        new Error('WhatsApp pairing socket is not ready yet. Please retry in a few seconds.'),
+        { statusCode: 503 }
+      );
+    }
+
+    // Small settle delay after QR emission so companion_hello IQ succeeds reliably
+    await sleep(400);
+
+    try {
+      this.pairingRequestedOnSock = true;
+      const rawCode = String(await this.sock.requestPairingCode(phone)).trim().toUpperCase();
+      const cleanCode = rawCode.replace(/[^A-Z0-9]/g, '');
+      const formattedCode =
+        cleanCode.length === 8
+          ? `${cleanCode.slice(0, 4)}-${cleanCode.slice(4)}`
+          : rawCode;
+      this.pairingCode = cleanCode;
+      console.log(`[WA:${this.sessionId}] Pairing code issued for +${phone}`);
+      return {
+        code: cleanCode,
+        formattedCode,
+        phone,
+      };
+    } catch (err) {
+      this.pairingRequestedOnSock = false;
+      throw Object.assign(
+        new Error(err?.message || 'Failed to generate WhatsApp pairing code. Please try again.'),
+        { statusCode: 502 }
+      );
+    }
   }
 
   async downloadImageAsDataUrl(url, maxBytes = 250 * 1024) {
@@ -590,6 +685,11 @@ class WhatsAppSessionPool {
   reconnect(rawSessionId = 'default') {
     const session = this.getSession(rawSessionId, { autoStart: false });
     return session.reconnect();
+  }
+
+  requestPairingCode(rawSessionId = 'default', phone) {
+    const session = this.getSession(rawSessionId, { autoStart: false });
+    return session.requestPairingCode(phone);
   }
 
   ensureAliveAll() {
