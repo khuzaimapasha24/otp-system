@@ -8,10 +8,12 @@
 [![Node.js 24 Embedded](https://img.shields.io/badge/Node.js-24_Embedded_(arm64)-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 [![Baileys v7](https://img.shields.io/badge/WhatsApp-Baileys_v7-25D366?logo=whatsapp&logoColor=white)](https://github.com/WhiskeySockets/Baileys)
 [![Supabase Postgres](https://img.shields.io/badge/PostgreSQL-Supabase_Pooler_(6543)-3ECF8E?logo=supabase&logoColor=white)](https://supabase.com/)
-[![Android APK v2.0.3](https://img.shields.io/badge/Android_Server_APK-v2.0.3-3DDC84?logo=android&logoColor=white)](./mobile-worker-apk)
+[![Android APK v2.0.3](https://img.shields.io/badge/Android_Server_APK-v2.0.3-3DDC84?logo=android&logoColor=white)](https://github.com/shopverseweb/otp-system/releases/latest)
+[![GitHub Release](https://img.shields.io/github/v/release/shopverseweb/otp-system?label=Release&color=10B981)](https://github.com/shopverseweb/otp-system/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Vercel Production](https://img.shields.io/badge/Deploy-Vercel_Zero--Cost-000000?logo=vercel&logoColor=white)](https://whatsapp-otp-system.vercel.app)
 
-[Live Portal](https://whatsapp-otp-system.vercel.app) · [Architecture](#system-architecture) · [24/7 Mobile Server](#6-layer-247-mobile-server-engine) · [REST API (`/api/v1`)](#rest-api-reference-apiv1) · [SDKs](./sdk/README.md) · [Deployment](#production-deployment-0-free-stack)
+[Live Portal](https://whatsapp-otp-system.vercel.app) · [Download APK v2.0.3](#download-android-worker-apk-v203) · [GitHub Releases](https://github.com/shopverseweb/otp-system/releases) · [Architecture](#system-architecture) · [24/7 Mobile Server](#6-layer-247-mobile-server-engine) · [REST API (`/api/v1`)](#rest-api-reference-apiv1) · [SDKs](./sdk/README.md)
 
 </div>
 
@@ -22,6 +24,21 @@
 **WhatsApp OTP Gateway** is a production-ready, globally scalable, **multi-tenant WhatsApp OTP SaaS platform** that lets any user or organization send and verify live WhatsApp one-time passcodes (OTPs) without paying per-message SMS/BSP fees and without renting an always-on VPS.
 
 Instead of running a single shared WhatsApp session, **every tenant signs into the universal Zero-Secret Android Worker APK with their own portal account** (email or phone number + password). Their Android device acts as a dedicated **24/7 personal WhatsApp gateway** communicating strictly over authenticated HTTPS with Vercel and Supabase PostgreSQL — with automatic multi-phone failover, silent SHA-256 Over-The-Air (OTA) engine updates, dual WhatsApp pairing (**QR Code** + **8-Character Phone Number Code**), and complete tenant isolation.
+
+---
+
+## Download Android Worker APK (`v2.0.3`)
+
+Every user signs in with their own portal account (**Email or Phone Number + Password**) — this universal APK contains **zero embedded secrets** and turns any Android (`arm64-v8a`) phone into a 24/7 WhatsApp OTP server.
+
+| Channel | Link | Notes |
+| :--- | :--- | :--- |
+| **GitHub Release (Direct APK)** | [**Download `otp-worker-v2.0.3.apk`**](https://github.com/shopverseweb/otp-system/releases/download/v2.0.3/otp-worker-v2.0.3.apk) | Permanent versioned release asset (`29.61 MB`) |
+| **GitHub Releases Page** | [**All Releases & Changelogs**](https://github.com/shopverseweb/otp-system/releases) | Full release history & checksums |
+| **Vercel CDN (Always Latest)** | [**Auto-Latest APK Download**](https://whatsapp-otp-system.vercel.app/api/worker-update/download) | Redirects automatically to the latest build |
+
+- **Version:** `v2.0.3` (`versionCode: 12`) · **Embedded Engine:** Node.js 24 (`arm64-v8a`) + Baileys v7 (`1.0.0-76d3be71` Silent OTA)
+- **SHA-256 (`otp-worker-v2.0.3.apk`):** `774e29063cee7b101fa8b8c8156a0a078c67a5baae36bb26e9cfc988508c7cc6`
 
 ---
 
@@ -396,3 +413,9 @@ After installing **OTP Worker (`v2.0.3+`)** from the Dashboard Sidebar:
 - **Zero Secrets in APK or Git:** `.gitignore` blocks `.env*`, `default_config.json`, keystores, and compiled `.apk` binaries; Gradle strips `default_config.json` from assets even if present locally.
 - **Cryptographic Storage:** Passwords use per-user salted `crypto.scryptSync` with `crypto.timingSafeEqual`; OTPs and API keys are stored strictly as SHA-256 hashes (never plaintext).
 - **Least-Privilege Tenant Queries:** Every `/api/mobile/*` SQL query binds `auth.user.id` directly from the verified HMAC token rather than trusting client-supplied IDs.
+
+---
+
+## License
+
+Released under the [MIT License](./LICENSE) — © 2026 Shop Verse (`shopverseweb`).
